@@ -21,6 +21,9 @@ pub enum Scenario {
     F05,
     F06,
     F07,
+    G01,
+    G01Marked,
+    G01Libraries,
 }
 
 pub struct Fixture {
@@ -49,6 +52,16 @@ impl Fixture {
             Scenario::F07 => {
                 let token = format!("sample-{:016x}", RandomState::new().hash_one(()));
                 sandbox.write(CURRENT, format!("unknown {token}\r\n").as_bytes())?;
+                marker = Some(token);
+            }
+            Scenario::G01 => write_g01(&mut sandbox, "MARK")?,
+            Scenario::G01Libraries => {
+                write_g01(&mut sandbox, "MARK")?;
+                write_libraries(&mut sandbox)?;
+            }
+            Scenario::G01Marked => {
+                let token = format!("sample-{:016x}", RandomState::new().hash_one(()));
+                write_g01(&mut sandbox, &token)?;
                 marker = Some(token);
             }
         }
@@ -100,6 +113,19 @@ impl Fixture {
     pub fn cleanup(self) -> io::Result<()> {
         self.sandbox.cleanup()
     }
+}
+
+fn write_g01(sandbox: &mut Sandbox, marker: &str) -> io::Result<()> {
+    let previous = format!(
+        "[2032-01-02 20:00:00] AppID 81000101 adding PID 4101 as a tracked process \"\"X:\\Synthetic\\XXGame.exe\" --tag={marker}\"\r\n\
+         [2032-01-02 20:00:00] AppID 81000101 adding PID 4102 as a tracked process\r\n\
+         [2032-01-02 20:00:01] SSGL: synthetic {marker}\r\n"
+    );
+    let current = b"[2032-01-02 20:00:02] AppID 81000101 no longer tracking PID 4101, exit code 0\r\n\
+                    [2032-01-02 21:00:00] AppID 81000101 no longer tracking PID 4102, exit code -7\r\n\
+                    [2032-01-02 21:00:00] Remove 81000101 from running list\r\n";
+    sandbox.write(PREVIOUS, previous.as_bytes())?;
+    sandbox.write(CURRENT, current)
 }
 
 fn vdf_path(path: &Path) -> io::Result<String> {

@@ -299,6 +299,9 @@ fn simultaneous_cases_are_independent_and_reproducible() -> io::Result<()> {
         Scenario::F05,
         Scenario::F06,
         Scenario::F07,
+        Scenario::G01,
+        Scenario::G01Marked,
+        Scenario::G01Libraries,
     ] {
         let start = Barrier::new(2);
         let create = || {
@@ -313,7 +316,7 @@ fn simultaneous_cases_are_independent_and_reproducible() -> io::Result<()> {
         let mut first = first?;
         let second = second?;
         assert!(first.sandbox.root() != second.sandbox.root());
-        if matches!(scenario, Scenario::F07) {
+        if matches!(scenario, Scenario::F07 | Scenario::G01Marked) {
             assert!(first.marker != second.marker);
         }
         assert!(

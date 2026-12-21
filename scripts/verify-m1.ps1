@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 [CmdletBinding()]
-param([switch]$PauseForMonitor)
+param([switch]$PauseForMonitor, [switch]$IncludeCollection)
 
 # Keep all emitted text independent of native diagnostics, user paths and registry data.
 Set-StrictMode -Version Latest
@@ -14,6 +14,14 @@ $lock = Join-Path $root 'Cargo.lock'
 $target = 'x86_64-pc-windows-msvc'
 $workspace = $null
 $owned = [Collections.Generic.List[string]]::new()
+$m1Targets = [ordered]@{steam_playtime_atlas=7; PlaytimeAtlas=0; cli=3; fixtures=10; lifecycle=5; windows_host=3}
+$m2Targets = [ordered]@{log_events=7; steam_discovery=7; dual_logs=8; incremental=9; app_names=8; collection_pipeline=8}
+$required = [ordered]@{}
+foreach ($name in $m1Targets.Keys) { $required[$name] = $m1Targets[$name] }
+if ($IncludeCollection) {
+    foreach ($name in $m2Targets.Keys) { $required[$name] = $m2Targets[$name] }
+}
+$executed = @{}
 
 function Assert-Result($Condition, [string]$Reason) {
     if (-not $Condition) {
@@ -162,6 +170,31 @@ function Test-Target([string]$Key, [int]$Minimum) {
         Write-Host "HOST $Key $($times.Value.Trim()) idle_ms=$($idle.Groups[1].Value)"
     }
     Test-Workspace
+    $executed[$Key] = $passed
+}
+
+function Test-G01 {
+    $key = 'release/collection_pipeline'
+    Assert-Result ($builds.ContainsKey($key)) 'missing-test-target'
+    $test = Invoke-Program $builds[$key] 'g01_collect_and_resume --exact --show-output' 120 -Isolated
+    Assert-Result (($test.Out + $test.Err) -cnotmatch 'sample-[a-f0-9]{16}') 'marker-in-output'
+    $totals = [regex]::Matches($test.Out, '(?m)^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; \d+ measured; (\d+) filtered out;')
+    Assert-Result ($totals.Count -eq 1) 'g01-test-summary'
+    $counts = $totals[0].Groups
+    Write-Host "G01 exact exit=$($test.Code) passed=$($counts[1].Value) failed=$($counts[2].Value) ignored=$($counts[3].Value) filtered=$($counts[4].Value)"
+    Assert-Result ($test.Code -eq 0 -and [int]$counts[1].Value -eq 1 -and
+        [int]$counts[2].Value -eq 0 -and [int]$counts[3].Value -eq 0 -and
+        [int]$counts[4].Value -eq ($executed[$key] - 1)) 'g01-test-count'
+    $expected = @(
+        'G01 first lines=6 observations=5 other=1 previous=233 current=216'
+        'G01 resume lines=0 observations=0 other=0 previous=233 current=216'
+        'G01 cold lines=6 observations=5 other=1 previous=233 current=216'
+    )
+    $rows = @([regex]::Matches($test.Out, '(?m)^G01 (?:first|resume|cold) lines=\d+ observations=\d+ other=\d+ previous=\d+ current=\d+\r?$') |
+        ForEach-Object { $_.Value.Trim() })
+    Assert-Result (($rows -join "`n") -ceq ($expected -join "`n")) 'g01-values'
+    foreach ($row in $rows) { Write-Host $row }
+    Test-Workspace
 }
 
 function Test-Entry([string]$Label, [string]$Arguments, [int]$Code) {
@@ -205,7 +238,7 @@ try {
         Assert-Result ($packages.Count -eq 1 -and $packages[0].name -ceq 'steam-playtime-atlas') 'manifest'
         $script:version = $packages[0].version
         $names = @($packages[0].targets | ForEach-Object { $_.name })
-        foreach ($name in 'steam_playtime_atlas','PlaytimeAtlas','cli','fixtures','lifecycle','windows_host') {
+        foreach ($name in $required.Keys) {
             Assert-Result ($names -ccontains $name) "missing-$name"
         }
     }
@@ -216,7 +249,12 @@ try {
         Build-Targets 'debug' 'test --locked --offline --all-targets --no-run' $true
     }
     Invoke-Check 'build-release-tests' {
-        Build-Targets 'release' 'test --locked --offline --release --test cli --test fixtures --test lifecycle --test windows_host --no-run' $true
+        $arguments = 'test --locked --offline --release --test cli --test fixtures --test lifecycle --test windows_host --no-run'
+        if ($IncludeCollection) {
+            $arguments += ' --lib'
+            foreach ($name in $m2Targets.Keys) { $arguments += " --test $name" }
+        }
+        Build-Targets 'release' $arguments $true
     }
     Invoke-Check 'build-release' {
         Build-Targets 'product' 'build --locked --offline --release --bin PlaytimeAtlas' $false
@@ -257,14 +295,22 @@ try {
     if ($PauseForMonitor) {
         $null = Read-Host 'Build complete. Start the separate monitor now. Press Enter when it is recording'
     }
-    $required = [ordered]@{steam_playtime_atlas=7; PlaytimeAtlas=0; cli=3; fixtures=10; lifecycle=5; windows_host=3}
     foreach ($profile in 'debug', 'release') {
         foreach ($name in $required.Keys) {
-            if ($profile -eq 'release' -and $name -in 'steam_playtime_atlas','PlaytimeAtlas') { continue }
+            if ($profile -eq 'release' -and ($name -eq 'PlaytimeAtlas' -or
+                (!$IncludeCollection -and $name -eq 'steam_playtime_atlas'))) { continue }
             $key = "$profile/$name"
             Invoke-Check $key { Test-Target $key $required[$name] }
         }
+        if ($IncludeCollection) {
+            $m1 = 0
+            $m2 = 0
+            foreach ($name in 'cli','fixtures','lifecycle','windows_host') { $m1 += [int]$executed["$profile/$name"] }
+            foreach ($name in $m2Targets.Keys) { $m2 += [int]$executed["$profile/$name"] }
+            Write-Host "SUMMARY profile=$profile m1Integration=$m1 m2Integration=$m2 sharedLibrary=$([int]$executed["$profile/steam_playtime_atlas"])"
+        }
     }
+    if ($IncludeCollection) { Invoke-Check 'm2/g01' { Test-G01 } }
     Invoke-Check 'app/default' { Test-Entry 'default' '' 3 }
     foreach ($mode in 'once','tray','dashboard','report','verify') {
         Invoke-Check "app/$mode" { Test-Entry $mode "--$mode" 3 }

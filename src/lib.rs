@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 
+pub mod collection;
 pub mod lifecycle;
 
 const VERSION_LINE: &str = concat!("PlaytimeAtlas ", env!("CARGO_PKG_VERSION"), "\n");

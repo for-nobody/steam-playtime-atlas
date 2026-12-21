@@ -2,7 +2,7 @@
 
 A lightweight, privacy-first Steam playtime tracker for Windows, built with Rust, SQLite and standalone HTML dashboards.
 
-**M1 · Engineering foundation verified on Windows 11 x64.** The Windows executable recognizes the launch modes below. Only `--version` is operational. Atlas cannot yet collect real playtime or recover your history. The lifecycle tests use synthetic files and a separate test process. [Project brief](docs/initial_need/00_PROJECT_PROPOSAL.md) · [Task status](docs/tasks/README.md)
+**M2 · Windows collection verified on Windows 11 x64.** Collection runs through the Rust library and a dedicated test host. The Windows executable recognizes the launch modes below. Only `--version` is operational. The collection demonstration uses synthetic files and an in-memory receiver. [Project brief](docs/initial_need/00_PROJECT_PROPOSAL.md) · [Task status](docs/tasks/README.md)
 
 ## Build and check the version on Windows
 
@@ -27,6 +27,17 @@ $LASTEXITCODE
 ```
 
 The script builds offline, runs the library and integration tests, checks the Release executable and verifies cleanup. It requires the default Atlas data directory to be absent. Exit code 0 covers the automated checks only. A nonzero result identifies the failing check. For desktop and network acceptance, follow the [M1E instructions](docs/tasks/complete_tasks/M1E_WINDOWS_VM_ACCEPTANCE.md). Use `-PauseForMonitor` to pause after compilation while a separate observer starts recording on an isolated network.
+
+## Reproduce M2 collection on Windows 11 x64
+
+Use the same offline toolchain and an isolated VM with a standard user account. M2 keeps the standard-library build and uses Windows system libraries for local file identity, registry queries and boundary digests. Run these commands from the repository root.
+
+```powershell
+& .\scripts\verify-m2.ps1
+cargo test --locked --offline --release --test collection_pipeline g01_collect_and_resume -- --exact --show-output
+```
+
+The verification script runs the M1 regressions and all six M2 test targets in Debug and Release. The standalone example reads two synthetic logs, accepts five observations, resumes with zero new observations, and reads five again with a fresh receiver. Both file offsets are checked on all three runs. The test receiver keeps its state in memory for the duration of a single process. [M2 collection details](docs/tasks/complete_tasks/M2F_COLLECTION_PIPELINE.md) · [Windows acceptance results](docs/tasks/complete_tasks/M2G_WINDOWS_VM_ACCEPTANCE.md)
 
 ## M1 command-line behavior
 
@@ -62,9 +73,9 @@ The application will make no Internet or LAN requests. Editing uses a short-live
 
 ## 中文说明
 
-Steam Playtime Atlas 是一款面向 Windows 的本地 Steam 游戏时间记录工具。M1 工程基础已通过 Windows 11 x64 虚拟机验收。当前版本仅支持查询版本号，双击会静默退出。按需执行和常驻启停通过合成数据与独立测试宿主验证，尚不能采集或恢复真实游戏历史。后续将支持保留每款游戏的独立时长、合并全局重叠时间，以及逐场修正和撤销。
+Steam Playtime Atlas 是一款面向 Windows 的本地 Steam 游戏时间记录工具。M1 工程基础和 M2 采集均已通过 Windows 11 x64 虚拟机验收。正式程序仅支持查询版本号，双击会静默退出。M2 的 Rust 库和测试宿主已用合成输入验证目录发现、双日志读取、增量、重放和多库名称解析，采集进度仅在单个测试进程内保留。后续将支持场次存储、单游戏时长、全局重叠合并及逐场修正和撤销。
 
-在无个人数据的 Windows 11 x64 测试虚拟机中预先备好构建工具、rustfmt 和 Clippy。断网后用普通用户在仓库根运行 `& .\scripts\verify-m1.ps1`。退出码 0 表示自动检查通过，桌面双击和隔离网络监测需另行核对。详见[任务进度与验收记录](docs/tasks/README.md)。
+在无个人数据的 Windows 11 x64 测试虚拟机中预先备好构建工具、rustfmt 和 Clippy。断网后用普通用户在仓库根运行 `& .\scripts\verify-m2.ps1`。退出码 0 表示 M1 回归和 M2 自动检查通过，隔离网络监测另行记录。上面的 G01 命令可单独复现首次读取、续读和冷启动。 [任务进度与验收记录](docs/tasks/README.md)
 
 [立项与文档索引](docs/initial_need/00_PROJECT_PROPOSAL.md) · [产品需求](docs/initial_need/01_PRODUCT_REQUIREMENTS.md) · [架构与运行方式](docs/initial_need/02_SYSTEM_ARCHITECTURE.md) · [虚拟机验收计划](docs/initial_need/07_ACCEPTANCE_CRITERIA.md)
 
