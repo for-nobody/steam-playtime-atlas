@@ -1,0 +1,27 @@
+# Cargo and local packaging outputs
+/target/
+/build/
+/dist/
+
+# Private runtime directories and Steam source logs
+/private/
+/runtime/
+SteamPlaytimeAtlas/
+logs/
+gameprocess_log.txt
+gameprocess_log.previous.txt
+
+# Databases, transaction files, keys and private report snapshots
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.key
+Dashboard.html
+Dashboard.html.tmp
+
+# Local dumps and traces
+*.dmp
+*.mdmp
+*.etl
+*.pml
