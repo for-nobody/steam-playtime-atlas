@@ -9,5 +9,5 @@ name = "PlaytimeAtlas"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
-rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl", "hooks"] }
 zeroize = "1.8"

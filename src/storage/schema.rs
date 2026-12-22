@@ -6,10 +6,19 @@ use super::domain::{
 use super::engine::EngineIssue;
 use super::keys::KeyIssue;
 use crate::collection::log_events::AppIdentity;
-use rusqlite::{Connection, Error as SqlError, OptionalExtension, Row, Transaction, params};
+use rusqlite::{
+    Connection, Error as SqlError, OptionalExtension, Row, Transaction, TransactionBehavior, params,
+};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
+
+#[path = "schema/authorization.rs"]
+mod authorization;
+#[path = "schema/history.rs"]
+pub(crate) mod history;
+#[path = "schema/request.rs"]
+mod request;
 
 const APPLICATION_ID: i64 = 0x5350_4154; // SPAT
 const SCHEMA_VERSION: i64 = 1;
@@ -38,6 +47,13 @@ pub(crate) enum StoreIssue {
     InvalidInput,
     ReadOnly,
     InvalidWriteSettings,
+    NotFound,
+    StaleParent,
+    Conflict,
+    RequestConflict,
+    NoChange,
+    DigestUnavailable,
+    ClockUnavailable,
     Query,
 }
 
@@ -106,7 +122,7 @@ impl Store {
                 Ok(false)
             }
         };
-        let database = match mode {
+        let mut database = match mode {
             Mode::Initialize => bootstrap::initialize(local_app_data, create_schema, check),
             Mode::ReadOnly => bootstrap::open_existing(local_app_data, true, check),
             Mode::Write => bootstrap::open_existing(local_app_data, false, check),
@@ -129,6 +145,7 @@ impl Store {
                 }
             })?;
         }
+        authorization::install(&mut database.connection, read_only)?;
         Ok(Self { database })
     }
 
@@ -208,7 +225,32 @@ impl Store {
         {
             point.check().map_err(|_| StoreIssue::InvalidInput)?;
         }
-        let tx = self.database.connection.transaction()?;
+        let tx = self
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let duplicates = {
+            let mut statement =
+                tx.prepare("SELECT history_seq FROM sessions WHERE session_id=?1 OR dedup_key=?2")?;
+            statement
+                .query_map(params![session.id, session.dedup_key], |row| {
+                    row.get::<_, i64>(0)
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        match duplicates.as_slice() {
+            [] => {}
+            [sequence] => {
+                let existing =
+                    tx.query_row(HISTORY_PAGE_SQL, params![sequence - 1, 1], read_history)?;
+                if existing.original != *session {
+                    return Err(StoreIssue::Conflict);
+                }
+                tx.commit()?;
+                return Ok(existing.key);
+            }
+            _ => return Err(StoreIssue::Conflict),
+        }
         let value = insert_values(&tx, &session.values)?;
         let sequence = tx.query_row(
             "INSERT INTO sessions(session_id, device_id, app_id, account_id, original_value, dedup_key, archived_utc_micros)
@@ -217,14 +259,7 @@ impl Store {
             params![session.id, app, session.account, value, session.dedup_key, session.archived_utc_micros],
             |row| row.get(0),
         )?;
-        let updated = tx.execute(
-            "UPDATE runtime_state SET data_version=data_version+1
-            WHERE singleton=1 AND data_version<9223372036854775807",
-            [],
-        )?;
-        if updated != 1 {
-            return Err(StoreIssue::InvalidMetadata);
-        }
+        request::advance_version(&tx)?;
         tx.commit()?;
         Ok(HistoryKey(sequence))
     }
@@ -291,16 +326,20 @@ fn read_history(row: &Row<'_>) -> Result<HistoryRow, SqlError> {
             account: row.get(3)?,
             dedup_key: row.get(4)?,
             archived_utc_micros: row.get(5)?,
-            values: SessionValues {
-                completeness: Completeness::try_from(row.get::<_, i64>(6)?)?,
-                end_reason: EndReason::try_from(row.get::<_, i64>(7)?)?,
-                reason_confidence: Confidence::try_from(row.get::<_, i64>(8)?)?,
-                excluded: read_bool(row.get(9)?)?,
-                start: Endpoint::from_row(row, 10)?,
-                end: Endpoint::from_row(row, 19)?,
-                last_reliable: Endpoint::from_row(row, 28)?,
-            },
+            values: read_values(row, 6)?,
         },
+    })
+}
+
+fn read_values(row: &Row<'_>, first: usize) -> Result<SessionValues, SqlError> {
+    Ok(SessionValues {
+        completeness: Completeness::try_from(row.get::<_, i64>(first)?)?,
+        end_reason: EndReason::try_from(row.get::<_, i64>(first + 1)?)?,
+        reason_confidence: Confidence::try_from(row.get::<_, i64>(first + 2)?)?,
+        excluded: read_bool(row.get(first + 3)?)?,
+        start: Endpoint::from_row(row, first + 4)?,
+        end: Endpoint::from_row(row, first + 13)?,
+        last_reliable: Endpoint::from_row(row, first + 22)?,
     })
 }
 

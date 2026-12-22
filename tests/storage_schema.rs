@@ -1,4 +1,8 @@
 #![cfg(windows)]
+#![allow(
+    dead_code,
+    reason = "This fixture imports the store to test its schema contracts"
+)]
 
 #[path = "../src/storage/access.rs"]
 mod access;
@@ -16,6 +20,8 @@ mod keys;
 pub mod sandbox;
 #[path = "../src/storage/schema.rs"]
 mod schema;
+#[path = "support/storage.rs"]
+mod storage;
 pub use steam_playtime_atlas::lifecycle;
 
 use collection::log_events::{AppIdentity, LocalTimestamp, LogRole, SourceLine, parse_log_line};
@@ -24,71 +30,13 @@ use domain::{
     Precision, SessionValues, TimeSource, ZoneKind,
 };
 use rusqlite::{Connection, Error as SqlError, params};
-use sandbox::{Sandbox, plain_metadata};
 use schema::{HISTORY_PAGE_SQL, Store, StoreIssue};
-use std::fs;
 use std::io;
-use std::path::PathBuf;
 use std::time::Duration;
+use storage::Fixture;
 
 const APP: AppIdentity = AppIdentity::Steam(81_000_101);
 const NOON_UTC: i64 = 1_730_635_200_000_000; // 2024-11-03 12:00:00 UTC
-
-struct Fixture(Sandbox);
-
-impl Fixture {
-    fn new() -> io::Result<Self> {
-        Ok(Self(Sandbox::new()?))
-    }
-
-    fn parent(&self) -> PathBuf {
-        self.0
-            .path("LocalAppData")
-            .expect("synthetic storage parent")
-    }
-
-    fn initial(&self) -> Store {
-        Store::initialize(&self.parent()).expect("encrypted store initialization")
-    }
-
-    fn clean(&self) -> io::Result<()> {
-        let root = lifecycle::data_directory(&self.parent());
-        match plain_metadata(&root) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Ok(metadata) if metadata.is_dir() => {}
-            _ => return Err(io::Error::other("unexpected schema fixture directory")),
-        }
-        self.0.check_sentinel()?;
-        let mut files = Vec::new();
-        for entry in fs::read_dir(&root)? {
-            let entry = entry?;
-            let meta = plain_metadata(&entry.path())?;
-            if !meta.is_file()
-                || !matches!(
-                    entry.file_name().to_str(),
-                    Some("playtime.db" | "playtime.key" | "playtime.db-journal")
-                )
-                || (entry.file_name() == "playtime.db-journal" && meta.len() != 0)
-            {
-                return Err(io::Error::other("unexpected schema fixture residue"));
-            }
-            files.push(entry.path());
-        }
-        for path in files {
-            fs::remove_file(path)?;
-        }
-        fs::remove_dir(root)
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let cleaned = self.clean();
-        if !std::thread::panicking() {
-            cleaned.expect("schema fixture cleanup");
-        }
-    }
-}
 
 fn recorded_game(app: AppIdentity) -> Game {
     Game {
@@ -278,9 +226,10 @@ fn m3c_02_incompatible_and_interrupted_stores_remain_untouched() -> io::Result<(
         ),
     ] {
         let fixture = Fixture::new()?;
-        fixture
-            .initial()
-            .test_connection()
+        drop(fixture.initial());
+        bootstrap::open_existing(&fixture.parent(), false, |_| Ok(true))
+            .expect("controlled fixture connection")
+            .connection
             .execute_batch(change)
             .expect("controlled incompatibility setup");
         assert_rejected(&fixture, expected)?;
@@ -346,7 +295,7 @@ fn m3c_03_constraints_and_history_guards_reject_partial_writes() -> io::Result<(
     for duplicate in [&duplicate_id, &duplicate_key] {
         assert_eq!(
             store.append_original(duplicate).err(),
-            Some(StoreIssue::Query)
+            Some(StoreIssue::Conflict)
         );
         assert_eq!(counts(&mut store), [1, 1, 1, 1]);
     }
@@ -652,7 +601,7 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
     });
     store.append_original(&original).unwrap();
     drop(store);
-    let mut store = Store::open_read_only(&fixture.parent()).unwrap();
+    let store = Store::open_read_only(&fixture.parent()).unwrap();
     let allowed = [
         (
             "app_policy_history",
@@ -709,7 +658,10 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
             "request_id request_kind content_digest result_data_version",
         ),
     ];
-    let db = store.test_connection();
+    drop(store);
+    let raw = bootstrap::open_existing(&fixture.parent(), true, |_| Ok(true))
+        .expect("controlled field inventory connection");
+    let db = &raw.connection;
     let tables = {
         let mut query = db
             .prepare("SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY name")

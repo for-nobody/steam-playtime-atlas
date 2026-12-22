@@ -1,0 +1,277 @@
+use super::request::{Content, Kind, Request, now_utc};
+use super::{SessionValues, Store, StoreIssue, insert_values, read_values};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+
+#[path = "actions.rs"]
+mod actions;
+pub(crate) use super::request::RequestId;
+#[allow(unused_imports, reason = "Typed entry points for storage callers")]
+pub(crate) use actions::{
+    AliasEdit, AppPolicy, AppPolicyEdit, Decision, DecisionEdit, DecisionResult, Suggestion,
+};
+
+pub(crate) type SessionId = [u8; 16];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RevisionResult {
+    pub(crate) revision: i64,
+    pub(crate) data_version: i64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(i64)]
+pub(crate) enum Operation {
+    Replace = 1,
+    Undo = 2,
+    RestoreOriginal = 3,
+    SetExcluded = 4,
+    AcceptSuggestion = 5,
+}
+
+pub(crate) enum RevisionChange<'a> {
+    Replace(&'a SessionValues),
+    Undo,
+    RestoreOriginal,
+    SetExcluded(bool),
+}
+
+pub(crate) struct RevisionEdit<'a> {
+    pub(crate) request: RequestId,
+    pub(crate) session: SessionId,
+    pub(crate) expected_revision: i64,
+    pub(crate) change: RevisionChange<'a>,
+    pub(crate) reason: Option<&'a str>,
+}
+
+pub(crate) struct Revision {
+    pub(crate) parent: i64,
+    pub(crate) operation: Operation,
+    pub(crate) request: RequestId,
+    pub(crate) before: SessionValues,
+    pub(crate) after: SessionValues,
+    pub(crate) modified_utc_micros: i64,
+    pub(crate) reason: Option<String>,
+}
+
+struct Head {
+    revision: i64,
+    original: i64,
+    value: i64,
+}
+
+impl Head {
+    fn load(db: &Connection, session: SessionId) -> Result<Self, StoreIssue> {
+        db.query_row(
+            "SELECT coalesce(r.revision_no,0), s.original_value, coalesce(r.after_value,s.original_value)
+             FROM sessions s LEFT JOIN revisions r ON r.session_id=s.session_id
+             WHERE s.session_id=?1 ORDER BY r.revision_no DESC LIMIT 1",
+            [session],
+            |row| Ok(Self { revision: row.get(0)?, original: row.get(1)?, value: row.get(2)? }),
+        )
+        .optional()?
+        .ok_or(StoreIssue::NotFound)
+    }
+
+    fn require_parent(&self, expected: i64) -> Result<(), StoreIssue> {
+        if self.revision != expected {
+            return Err(StoreIssue::StaleParent);
+        }
+        Ok(())
+    }
+}
+
+impl Store {
+    pub(crate) fn current_session(
+        &self,
+        session: SessionId,
+    ) -> Result<(i64, SessionValues), StoreIssue> {
+        let db = &self.database.connection;
+        let head = Head::load(db, session)?;
+        Ok((head.revision, load_values(db, head.value)?))
+    }
+
+    pub(crate) fn revision(&self, session: SessionId, number: i64) -> Result<Revision, StoreIssue> {
+        let db = &self.database.connection;
+        let (parent, operation, request, before, after, modified_utc_micros, reason) = db
+            .query_row(
+                "SELECT coalesce(parent_no,0), operation, request_id, before_value, after_value,
+                        modified_utc_micros, reason FROM revisions WHERE session_id=?1 AND revision_no=?2",
+                params![session, number],
+                |row| {
+                    let operation = match row.get::<_, i64>(1)? {
+                        1 => Operation::Replace,
+                        2 => Operation::Undo,
+                        3 => Operation::RestoreOriginal,
+                        4 => Operation::SetExcluded,
+                        5 => Operation::AcceptSuggestion,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    };
+                    Ok((row.get(0)?, operation, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
+                },
+            )
+            .optional()?
+            .ok_or(StoreIssue::NotFound)?;
+        Ok(Revision {
+            parent,
+            operation,
+            request,
+            before: load_values(db, before)?,
+            after: load_values(db, after)?,
+            modified_utc_micros,
+            reason,
+        })
+    }
+
+    pub(crate) fn append_revision(
+        &mut self,
+        edit: RevisionEdit<'_>,
+    ) -> Result<RevisionResult, StoreIssue> {
+        if edit.expected_revision < 0 {
+            return Err(StoreIssue::InvalidInput);
+        }
+        let operation = match edit.change {
+            RevisionChange::Replace(_) => Operation::Replace,
+            RevisionChange::Undo => Operation::Undo,
+            RevisionChange::RestoreOriginal => Operation::RestoreOriginal,
+            RevisionChange::SetExcluded(_) => Operation::SetExcluded,
+        };
+        let mut content = Content::new(b"revision");
+        content.bytes(&edit.session);
+        content.number(edit.expected_revision);
+        content.number(operation as i64);
+        match edit.change {
+            RevisionChange::Replace(values) => content.values(values)?,
+            RevisionChange::SetExcluded(excluded) => content.number(i64::from(excluded)),
+            _ => {}
+        }
+        content.text(edit.reason)?;
+        let request = Request::new(edit.request, Kind::Revision, &content)?;
+        let tx = self.history_write()?;
+        if let Some(data_version) = request.replay(&tx)? {
+            let revision = tx.query_row(
+                "SELECT revision_no FROM revisions WHERE request_id=?1",
+                [edit.request],
+                |row| row.get(0),
+            )?;
+            tx.commit()?;
+            return Ok(RevisionResult {
+                revision,
+                data_version,
+            });
+        }
+        let head = Head::load(&tx, edit.session)?;
+        head.require_parent(edit.expected_revision)?;
+        let before = load_values(&tx, head.value)?;
+        let after = match edit.change {
+            RevisionChange::Replace(values) => {
+                if values == &before {
+                    return Err(StoreIssue::NoChange);
+                }
+                insert_values(&tx, values)?
+            }
+            RevisionChange::Undo if head.revision > 0 => tx.query_row(
+                "SELECT before_value FROM revisions WHERE session_id=?1 AND revision_no=?2",
+                params![edit.session, head.revision],
+                |row| row.get(0),
+            )?,
+            RevisionChange::Undo => return Err(StoreIssue::NoChange),
+            RevisionChange::RestoreOriginal => head.original,
+            RevisionChange::SetExcluded(excluded) => {
+                if excluded == before.excluded {
+                    return Err(StoreIssue::NoChange);
+                }
+                tx.query_row(
+                    "INSERT INTO session_values (start_point,end_point,last_reliable_point,
+                        completeness,end_reason,reason_confidence,excluded)
+                     SELECT start_point,end_point,last_reliable_point,
+                        completeness,end_reason,reason_confidence,?2
+                     FROM session_values WHERE value_id=?1 RETURNING value_id",
+                    params![head.value, excluded],
+                    |row| row.get(0),
+                )?
+            }
+        };
+        if after == head.value
+            || matches!(operation, Operation::RestoreOriginal) && load_values(&tx, after)? == before
+        {
+            return Err(StoreIssue::NoChange);
+        }
+        let data_version = request.record(&tx)?;
+        let revision = write_revision(
+            &tx,
+            NewRevision {
+                session: edit.session,
+                head,
+                after,
+                operation,
+                request: edit.request,
+                reason: edit.reason,
+                modified: now_utc()?,
+            },
+        )?;
+        tx.commit()?;
+        Ok(RevisionResult {
+            revision,
+            data_version,
+        })
+    }
+
+    fn history_write(&mut self) -> Result<Transaction<'_>, StoreIssue> {
+        self.require_write()?;
+        Ok(self
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+}
+
+struct NewRevision<'a> {
+    session: SessionId,
+    head: Head,
+    after: i64,
+    operation: Operation,
+    request: RequestId,
+    reason: Option<&'a str>,
+    modified: i64,
+}
+
+fn write_revision(tx: &Transaction<'_>, row: NewRevision<'_>) -> Result<i64, StoreIssue> {
+    let number = row
+        .head
+        .revision
+        .checked_add(1)
+        .ok_or(StoreIssue::InvalidMetadata)?;
+    tx.execute(
+        "INSERT INTO revisions (session_id, revision_no, parent_no, request_id, operation,
+            before_value, after_value, modified_utc_micros, reason)
+         VALUES (?1,?2,NULLIF(?3,0),?4,?5,?6,?7,?8,?9)",
+        params![
+            row.session,
+            number,
+            row.head.revision,
+            row.request,
+            row.operation as i64,
+            row.head.value,
+            row.after,
+            row.modified,
+            row.reason,
+        ],
+    )?;
+    Ok(number)
+}
+
+fn load_values(db: &Connection, value: i64) -> Result<SessionValues, StoreIssue> {
+    Ok(db.query_row(
+        "SELECT v.completeness, v.end_reason, v.reason_confidence, v.excluded,
+            a.local_date, a.local_micros, a.utc_micros, a.offset_minutes, a.zone_kind, a.zone_name, a.precision, a.source, a.daylight,
+            b.local_date, b.local_micros, b.utc_micros, b.offset_minutes, b.zone_kind, b.zone_name, b.precision, b.source, b.daylight,
+            c.local_date, c.local_micros, c.utc_micros, c.offset_minutes, c.zone_kind, c.zone_name, c.precision, c.source, c.daylight
+         FROM session_values v
+         LEFT JOIN time_points a ON a.point_id=v.start_point
+         LEFT JOIN time_points b ON b.point_id=v.end_point
+         LEFT JOIN time_points c ON c.point_id=v.last_reliable_point
+         WHERE v.value_id=?1",
+        [value],
+        |row| read_values(row, 0),
+    )?)
+}

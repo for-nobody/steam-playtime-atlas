@@ -641,10 +641,10 @@ fn read_boundary(
     Ok(())
 }
 
-struct Sha256(*mut c_void);
+pub(crate) struct Sha256(*mut c_void);
 
 impl Sha256 {
-    fn new() -> Result<Self, ScanIssue> {
+    pub(crate) fn new() -> Result<Self, ScanIssue> {
         let name = [83u16, 72, 65, 50, 53, 54, 0];
         let mut handle = null_mut();
         // SAFETY: the algorithm name is a terminated UTF-16 string and handle is writable.
@@ -656,7 +656,8 @@ impl Sha256 {
         }
     }
 
-    fn digest(&self, bytes: &[u8]) -> Result<[u8; 32], ScanIssue> {
+    pub(crate) fn digest(&self, bytes: &[u8]) -> Result<[u8; 32], ScanIssue> {
+        let length = u32::try_from(bytes.len()).map_err(|_| ScanIssue::BoundaryUnavailable)?;
         let mut output = [0; 32];
         // SAFETY: the SHA-256 handle is live and the input and output sizes describe
         // the bounded readable and writable slices. This is an unkeyed digest.
@@ -666,7 +667,7 @@ impl Sha256 {
                 null(),
                 0,
                 bytes.as_ptr(),
-                bytes.len() as u32,
+                length,
                 output.as_mut_ptr(),
                 32,
             )

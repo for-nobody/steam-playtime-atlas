@@ -1,0 +1,83 @@
+use rusqlite::Connection;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<()> {
+    // Installed before the store prepares any runtime statements. The build
+    // does not enable rusqlite's statement cache.
+    db.authorizer(Some(move |context: AuthContext<'_>| {
+        if matches!(context.database_name, Some(name) if name != "main") {
+            return Authorization::Deny;
+        }
+        let allowed = match context.action {
+            AuthAction::Select | AuthAction::Transaction { .. } => true,
+            AuthAction::Read { table_name, .. } => matches!(
+                table_name,
+                "settings"
+                    | "runtime_state"
+                    | "games"
+                    | "time_points"
+                    | "session_values"
+                    | "sessions"
+                    | "write_requests"
+                    | "revisions"
+                    | "recovery_suggestions"
+                    | "suggestion_decisions"
+                    | "app_policy_history"
+                    | "open_sessions"
+                    | "open_processes"
+                    | "source_cursors"
+                    | "pending_reviews"
+            ),
+            AuthAction::Insert { table_name } => {
+                !read_only
+                    && matches!(
+                        table_name,
+                        "games"
+                            | "time_points"
+                            | "session_values"
+                            | "sessions"
+                            | "write_requests"
+                            | "revisions"
+                            | "recovery_suggestions"
+                            | "suggestion_decisions"
+                            | "app_policy_history"
+                    )
+            }
+            AuthAction::Update {
+                table_name,
+                column_name,
+            } => {
+                !read_only
+                    && matches!(
+                        (table_name, column_name),
+                        ("runtime_state", "data_version") | ("games", "alias")
+                    )
+            }
+            AuthAction::Function { function_name } => matches!(
+                function_name,
+                "char"
+                    | "coalesce"
+                    | "count"
+                    | "date"
+                    | "hex"
+                    | "instr"
+                    | "length"
+                    | "nullif"
+                    | "typeof"
+            ),
+            AuthAction::Pragma {
+                pragma_name,
+                pragma_value: None,
+            } => matches!(
+                pragma_name,
+                "application_id" | "user_version" | "foreign_keys" | "recursive_triggers"
+            ),
+            _ => false,
+        };
+        if allowed {
+            Authorization::Allow
+        } else {
+            Authorization::Deny
+        }
+    }))
+}
