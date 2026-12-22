@@ -2,6 +2,8 @@
 
 A lightweight, privacy-first Steam playtime tracker for Windows, built with Rust, SQLite and standalone HTML dashboards.
 
+**M4 timing engine verified on Windows 11 x64.** The VM passed 231 tests in each of Debug and Release. Independent monitoring recorded zero network events for the application, test hosts and their helper processes. [M4 acceptance and M5 handoff](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
+
 **M3 · Encrypted storage verified on Windows 11 x64.** The offline VM passed 148 tests in each of Debug and Release and cross-account DPAPI and recovery checks. The isolated monitoring rerun recorded zero network events for the application, test hosts and their helper processes. [M3 acceptance record and M4 handoff](docs/tasks/complete_tasks/M3I_WINDOWS_VM_ACCEPTANCE.md)
 
 **M2 · Windows collection verified on Windows 11 x64.** Collection runs through the Rust library and a dedicated test host. The executable supports `--version` and read-only `--verify` on Windows. The collection demonstration uses synthetic files and an in-memory receiver. [Project brief](docs/initial_need/00_PROJECT_PROPOSAL.md) · [Task status](docs/tasks/README.md)
@@ -76,6 +78,19 @@ The script builds offline, runs the M1 and M2 regressions plus eight storage tar
 
 The library protects each database key with Windows DPAPI for the current user. Moving the database and its key envelope to another user or machine, reinstalling Windows, or losing the envelope can make the history unreadable. The executable currently has no user-facing initialization, sync, tray, report or editing mode.
 
+## Verify the M4 timing engine offline
+
+Prepare the same locked toolchain and cache as for M3. As a standard user in a disposable Windows 11 x64 VM, set an empty Cargo target directory outside the checkout as shown above. Run the timing verifier while disconnected. For the second run, use an isolated network without external routes and start the independent observer during the pause.
+
+```powershell
+& .\scripts\verify-m4.ps1
+$LASTEXITCODE
+& .\scripts\verify-m4.ps1 -PauseForMonitor
+$LASTEXITCODE
+```
+
+The script runs the M1–M3 regressions and eight timing targets in Debug and Release. It checks the three exact G01 cases separately. The timing G01 takes five observations through encrypted persistence and a read-only reopen to one 3,600-second session. K01 checks window clipping, exclusion, persisted revision and undo. The release executable exposes version lookup and read-only verification. Test hosts use the internal synchronization and statistics engine. [M4 acceptance criteria and evidence](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
+
 ## Command-line behavior
 
 Pass at most one exact, lowercase option. The table describes the current exit codes and redirected output. Update the matching tests when a mode becomes operational.
@@ -98,7 +113,7 @@ The planned default launch will sync once and open the offline report. Explicit 
 
 Suppose XXGame runs from 20:00 to 23:00 and another game runs from 21:00 to 22:00. The report will show three hours for XXGame, one hour for the other game and **three hours overall**. The shared hour counts once in the daily total.
 
-Atlas will reconstruct sessions from the Steam logs still available on the PC. The earliest recoverable date depends on which logs Steam has kept. It will record start and end times, preserve short runs, and flag missing information for review. Loading screens, idle time and time in the background count toward runtime.
+The timing engine pairs available Steam observations into sessions, preserves short runs and flags missing or conflicting boundaries for review. It reads the effective revision and unions reliable, included intervals per game and across games. Short-session display filters leave the totals intact. Archived endpoints keep their original time evidence. Daily allocation requires historical local-date evidence across the contributing interval. An interval with reliable UTC and uncertain local dates contributes to the overall total and appears separately as unallocated time. Loading screens, idle time and time in the background count toward runtime.
 
 ## Planned workflow
 
@@ -136,6 +151,10 @@ M3C 已通过首版库结构、兼容性和最小留存验收。断网客体通�
 每个数据库密钥由当前 Windows 用户的 DPAPI 保护。更换账户或电脑、重装 Windows、丢失密钥封装都可能导致历史无法解密。正式程序当前提供版本查询和现有库核验，建库、同步、托盘、报告和编辑尚无可用入口。
 
 [立项与文档索引](docs/initial_need/00_PROJECT_PROPOSAL.md) · [产品需求](docs/initial_need/01_PRODUCT_REQUIREMENTS.md) · [架构与运行方式](docs/initial_need/02_SYSTEM_ARCHITECTURE.md) · [虚拟机验收计划](docs/initial_need/07_ACCEPTANCE_CRITERIA.md)
+
+M4 已实现双日志场次配对、加密归档、按生效修订计时和按当地日期分配。每款游戏和全局分别取可靠区间的并集，隐藏短场次仍保留原始记录与计入时长。档案保留端点依据。UTC 可靠但缺少全段当地日期依据的时长仍计入总量，同时单列未分配。正式同步和报告入口留待后续阶段。
+
+沿用上面的离线工具与空目标目录，在 Windows 11 x64 虚拟机内用普通账户断网运行 `& .\scripts\verify-m4.ps1`，检查 `$LASTEXITCODE`。第二轮在无外部路由的隔离网络运行 `& .\scripts\verify-m4.ps1 -PauseForMonitor`，暂停时启动独立观察器，并检查 `$LASTEXITCODE`。脚本在 Debug 和 Release 运行 M1–M3 及八个计时目标，三条 G01 精确回归独立计数。M4 已通过 Windows 11 x64 虚拟机验收。断网续跑、隔离监测和恢复验证均已完成。[M4 验收条件与记录](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
 
 ## Project status and license
 

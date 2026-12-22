@@ -7,7 +7,7 @@ use crate::collection::log_events::AppIdentity;
 use rusqlite::{Connection, Error as SqlError, OptionalExtension, Row, Transaction, params};
 use std::collections::BTreeMap;
 
-const MAX_PROCESSES: u16 = 1024;
+pub(crate) const MAX_PROCESSES: u16 = 1024;
 const OPEN_PAGE_LIMIT: u16 = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +23,7 @@ pub(crate) struct OpenProcess {
     pub(crate) instance: u64,
 }
 
-#[derive(Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub(crate) struct OpenSession {
     pub(crate) id: [u8; 16],
     pub(crate) app: AppIdentity,
@@ -57,20 +57,52 @@ impl Store {
             return Err(StoreIssue::InvalidInput);
         }
         let tx = self.database.connection.transaction()?;
-        let mut opens = {
-            let mut stmt = tx.prepare(OPEN_PAGE)?;
-            stmt.query_map(params![after, limit], read_row)?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        for open in &mut opens {
-            load_processes(&tx, &mut open.value)?;
-        }
+        let opens = read_page(&tx, after, limit)?;
         tx.commit()?;
-        Ok(opens.into_iter().map(|open| open.value).collect())
+        Ok(opens)
     }
 }
 
+pub(in super::super) fn read_all(db: &Connection) -> Result<Vec<OpenSession>, StoreIssue> {
+    let mut values = Vec::new();
+    let mut after = None;
+    loop {
+        let page = read_page(db, after, OPEN_PAGE_LIMIT)?;
+        let done = page.len() < usize::from(OPEN_PAGE_LIMIT);
+        after = page.last().map(|open| open.id);
+        values.extend(page);
+        if done {
+            return Ok(values);
+        }
+    }
+}
+
+fn read_page(
+    db: &Connection,
+    after: Option<[u8; 16]>,
+    limit: u16,
+) -> Result<Vec<OpenSession>, StoreIssue> {
+    let mut statement = db.prepare(OPEN_PAGE)?;
+    let opens = statement
+        .query_map(params![after, limit], read_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    opens
+        .into_iter()
+        .map(|mut open| {
+            load_processes(db, &mut open.value)?;
+            Ok(open.value)
+        })
+        .collect()
+}
+
 impl RuntimeWrite<'_> {
+    pub(super) fn require_open(&self, previous: &OpenSession) -> Result<(), StoreIssue> {
+        if !lookup(&self.tx, previous.id)?.is_some_and(|record| record.value == *previous) {
+            return Err(StoreIssue::Conflict);
+        }
+        Ok(())
+    }
+
     pub(super) fn stage_original(mut self, original: &OriginalSession) -> Result<Self, StoreIssue> {
         if has_open(&self.tx, original.id)? {
             return Err(StoreIssue::Conflict);

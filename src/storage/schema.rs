@@ -16,6 +16,8 @@ use std::path::Path;
 
 #[path = "schema/authorization.rs"]
 mod authorization;
+#[path = "schema/effective.rs"]
+pub(crate) mod effective;
 #[path = "schema/history.rs"]
 pub(crate) mod history;
 #[path = "schema/request.rs"]
@@ -97,7 +99,7 @@ pub(crate) struct DatabaseState {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct HistoryKey(i64);
+pub(crate) struct HistoryKey(pub(crate) i64);
 
 pub(crate) struct HistoryRow {
     pub(crate) key: HistoryKey,

@@ -11,7 +11,7 @@ pub(super) use cursors::restore as restore_cursor_in;
 mod games;
 #[path = "runtime/open.rs"]
 mod open;
-pub(super) use open::has_open;
+pub(super) use open::{has_open, read_all as read_open_in};
 #[path = "runtime/reviews.rs"]
 mod reviews;
 #[path = "runtime/writer.rs"]
@@ -21,7 +21,7 @@ pub(crate) mod writer;
     unused_imports,
     reason = "Typed storage entry points for the collection writer"
 )]
-pub(crate) use open::{OpenProcess, OpenSession, OpenState};
+pub(crate) use open::{MAX_PROCESSES, OpenProcess, OpenSession, OpenState};
 #[allow(
     unused_imports,
     reason = "Typed storage entry points for the collection writer"

@@ -1,10 +1,10 @@
 use crate::collection::log_events::{AppIdentity, LocalTimestamp};
 use rusqlite::{Error as SqlError, Row};
 
-pub(super) const MICROS_PER_SECOND: i64 = 1_000_000;
-pub(super) const MICROS_PER_DAY: i64 = 86_400 * MICROS_PER_SECOND;
-pub(super) const MIN_UTC_MICROS: i64 = -62_135_596_800_000_000;
-pub(super) const MAX_UTC_MICROS: i64 = 253_402_300_799_999_999;
+pub(crate) const MICROS_PER_SECOND: i64 = 1_000_000;
+pub(crate) const MICROS_PER_DAY: i64 = 86_400 * MICROS_PER_SECOND;
+pub(crate) const MIN_UTC_MICROS: i64 = -62_135_596_800_000_000;
+pub(crate) const MAX_UTC_MICROS: i64 = 253_402_300_799_999_999;
 
 macro_rules! stored_enum {
     ($name:ident { $($variant:ident = $value:literal),+ $(,)? }) => {
@@ -183,7 +183,7 @@ pub(crate) struct OriginalSession {
     pub(crate) values: SessionValues,
 }
 
-pub(super) fn encode_app(app: AppIdentity) -> Result<[u8; 9], SqlError> {
+pub(crate) fn encode_app(app: AppIdentity) -> Result<[u8; 9], SqlError> {
     let (kind, bytes) = match app {
         AppIdentity::Steam(id) if id != 0 => (0, u64::from(id).to_be_bytes()),
         AppIdentity::UnverifiedUnsigned(id) if id > u64::from(u32::MAX) => (1, id.to_be_bytes()),

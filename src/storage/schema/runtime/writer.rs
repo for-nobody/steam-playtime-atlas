@@ -1,21 +1,38 @@
 use super::super::request::{Content, Kind, Request, RequestId, advance_version};
-use super::super::{DatabaseState, OriginalSession, Store, StoreIssue, database_state, encode_app};
-use super::{OpenSession, PendingReview, RuntimeWrite, cursors};
+use super::super::{
+    Completeness, Confidence, DatabaseState, EndReason, OriginalSession, Store, StoreIssue,
+    database_state, encode_app,
+};
+use super::{OpenProcess, OpenSession, OpenState, PendingReview, RuntimeWrite, cursors, open};
 use crate::collection::app_names::{NameInputs, NameSource};
 use crate::collection::dual_logs::ReadLimits;
 use crate::collection::incremental::{AcceptIssue, CursorState, ReconciledSource};
 use crate::collection::log_events::{Action, AppIdentity, Observation};
 use crate::collection::pipeline::{CollectionIssue, Coverage, PreparedCollection, collect_local};
 use rusqlite::{Connection, Transaction};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) struct CollectionBase {
     database: DatabaseState,
     cursor: CursorState,
+    open: Vec<OpenSession>,
 }
 
 impl CollectionBase {
+    pub(crate) fn device(&self) -> [u8; 16] {
+        self.database.device_id
+    }
+
+    pub(crate) fn open(&self) -> &[OpenSession] {
+        &self.open
+    }
+
+    pub(crate) fn cursor(&self) -> &CursorState {
+        &self.cursor
+    }
+
     pub(crate) fn scan(
         &self,
         source: Option<&Path>,
@@ -52,6 +69,7 @@ pub(crate) struct CollectionCandidate<'base> {
     identity: Arc<()>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct ObservationClaim<'candidate> {
     identity: &'candidate Arc<()>,
     index: usize,
@@ -68,17 +86,29 @@ pub(crate) enum CollectionChange {
     Open(OpenSession),
     Original(OriginalSession),
     Archive(OriginalSession),
+    TrackProcesses {
+        previous: OpenSession,
+        next: OpenSession,
+    },
+    CloseOnRemove {
+        previous: OpenSession,
+        original: OriginalSession,
+    },
 }
 
 impl CollectionChange {
     fn app(&self) -> AppIdentity {
         match self {
-            Self::Open(value) => value.app,
-            Self::Original(value) | Self::Archive(value) => value.app,
+            Self::Open(value) | Self::TrackProcesses { next: value, .. } => value.app,
+            Self::Original(value)
+            | Self::Archive(value)
+            | Self::CloseOnRemove {
+                original: value, ..
+            } => value.app,
         }
     }
 
-    fn has_anchor(&self, observation: &Observation) -> bool {
+    pub(crate) fn has_anchor(&self, observation: &Observation) -> bool {
         let endpoints = match self {
             Self::Open(value) => [&value.start, &value.end_candidate, &value.last_reliable],
             Self::Original(value) | Self::Archive(value) => [
@@ -86,6 +116,7 @@ impl CollectionChange {
                 &value.values.end,
                 &value.values.last_reliable,
             ],
+            Self::TrackProcesses { .. } | Self::CloseOnRemove { .. } => return false,
         };
         endpoints.into_iter().flatten().any(|endpoint| {
             endpoint
@@ -93,6 +124,89 @@ impl CollectionChange {
                 .is_some_and(|point| point.time == observation.time)
         })
     }
+
+    fn claims_are_valid(&self, claims: &[ObservationClaim<'_>]) -> bool {
+        match self {
+            Self::TrackProcesses { previous, next } => {
+                check_process_changes(previous, next, claims)
+            }
+            Self::CloseOnRemove { previous, original } => {
+                claims.len() == 1
+                    && claims[0].observation.action == Action::RemoveFromRunningList
+                    && previous.id == original.id
+                    && previous.app == original.app
+                    && previous.account == original.account
+                    && previous.processes.is_empty()
+                    && previous.state == OpenState::NeedsReview
+                    && previous.end_candidate.is_some()
+                    && previous.end_candidate == original.values.end
+                    && previous.start == original.values.start
+                    && previous.last_reliable == original.values.last_reliable
+                    && matches!(
+                        (&previous.start, original.values.completeness),
+                        (Some(_), Completeness::Complete | Completeness::Conflict)
+                            | (None, Completeness::MissingStart | Completeness::Conflict)
+                    )
+                    && original.values.end_reason == EndReason::Unknown
+                    && original.values.reason_confidence == Confidence::Unknown
+                    && !original.values.excluded
+            }
+            _ => claims
+                .iter()
+                .any(|claim| self.has_anchor(claim.observation)),
+        }
+    }
+}
+
+fn check_process_changes(
+    previous: &OpenSession,
+    next: &OpenSession,
+    claims: &[ObservationClaim<'_>],
+) -> bool {
+    if previous.id != next.id
+        || previous.app != next.app
+        || previous.account != next.account
+        || previous.start != next.start
+        || previous.last_reliable != next.last_reliable
+        || previous.end_candidate.is_some()
+        || next.end_candidate.is_some()
+        || previous.state != OpenState::Tracking
+        || next.state != OpenState::Tracking
+        || previous.processes.is_empty()
+    {
+        return false;
+    }
+    let mut processes = previous.processes.clone();
+    let mut ordered: Vec<_> = claims.iter().collect();
+    ordered.sort_unstable_by_key(|claim| claim.index);
+    for claim in ordered {
+        match claim.observation.action {
+            Action::Add { pid } if !processes.keys().any(|process| process.pid == pid) => {
+                processes.insert(
+                    OpenProcess {
+                        pid,
+                        instance: claim.observation.source.bytes.start,
+                    },
+                    None,
+                );
+            }
+            Action::StopTracking { pid, .. } => {
+                let mut matches = processes
+                    .keys()
+                    .copied()
+                    .filter(|process| process.pid == pid);
+                let Some(process) = matches.next() else {
+                    return false;
+                };
+                if matches.next().is_some() || processes.len() <= 1 {
+                    return false;
+                }
+                processes.remove(&process);
+            }
+            _ => return false,
+        }
+    }
+    processes == next.processes
 }
 
 pub(crate) struct CollectionResults {
@@ -107,11 +221,7 @@ impl CollectionResults {
         claims: &[ObservationClaim<'_>],
         change: CollectionChange,
     ) -> Result<(), StoreIssue> {
-        if claims.is_empty()
-            || !claims
-                .iter()
-                .any(|claim| change.has_anchor(claim.observation))
-        {
+        if claims.is_empty() {
             return Err(StoreIssue::UnhandledObservation);
         }
         let mut indices = Vec::with_capacity(claims.len());
@@ -128,6 +238,9 @@ impl CollectionResults {
         if indices.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(StoreIssue::UnhandledObservation);
         }
+        if !change.claims_are_valid(claims) {
+            return Err(StoreIssue::UnhandledObservation);
+        }
         for &index in &indices {
             self.claimed[index] = true;
         }
@@ -137,6 +250,10 @@ impl CollectionResults {
 }
 
 impl<'base> CollectionCandidate<'base> {
+    pub(crate) fn coverage(&self) -> Coverage {
+        self.prepared.details.coverage
+    }
+
     pub(crate) fn sources(&self) -> &[ReconciledSource; 2] {
         self.prepared.sources()
     }
@@ -280,8 +397,33 @@ impl Store {
         let tx = self.database.connection.transaction()?;
         let database = database_state(&tx)?;
         let cursor = cursors::restore(&tx)?;
+        let open = open::read_all(&tx)?;
         tx.commit()?;
-        Ok(CollectionBase { database, cursor })
+        Ok(CollectionBase {
+            database,
+            cursor,
+            open,
+        })
+    }
+
+    pub(crate) fn archived_apps(
+        &mut self,
+        base: &CollectionBase,
+        apps: &BTreeSet<AppIdentity>,
+    ) -> Result<BTreeSet<AppIdentity>, StoreIssue> {
+        let tx = self.database.connection.transaction()?;
+        base.check(&tx, database_state(&tx)?)?;
+        let mut known = BTreeSet::new();
+        let mut query = tx.prepare("SELECT EXISTS(SELECT 1 FROM sessions WHERE app_id=?1)")?;
+        for &app in apps {
+            let id = encode_app(app).map_err(|_| StoreIssue::InvalidInput)?;
+            if query.query_row([id], |row| row.get::<_, bool>(0))? {
+                known.insert(app);
+            }
+        }
+        drop(query);
+        tx.commit()?;
+        Ok(known)
     }
 
     pub(crate) fn commit_collection(
@@ -364,6 +506,14 @@ impl Store {
                 CollectionChange::Open(open) => writer.stage_open(open)?,
                 CollectionChange::Archive(original) => writer.stage_archive(original)?,
                 CollectionChange::Original(original) => writer.stage_original(original)?,
+                CollectionChange::TrackProcesses { previous, next } => {
+                    writer.require_open(previous)?;
+                    writer.stage_open(next)?
+                }
+                CollectionChange::CloseOnRemove { previous, original } => {
+                    writer.require_open(previous)?;
+                    writer.stage_archive(original)?
+                }
             };
             #[cfg(test)]
             gate(CollectionStage::Change(indices[0]))?;
@@ -507,18 +657,7 @@ fn change_content(content: &mut Content, change: &CollectionChange) -> Result<()
     match change {
         CollectionChange::Open(open) => {
             content.number(0);
-            content.bytes(&open.id);
-            content.optional(open.account, |content, account| content.bytes(&account));
-            content.number(open.state as i64);
-            content.endpoint(open.start.as_ref())?;
-            content.endpoint(open.end_candidate.as_ref())?;
-            content.endpoint(open.last_reliable.as_ref())?;
-            content.unsigned(open.processes.len() as u64);
-            for (process, created) in &open.processes {
-                content.number(i64::from(process.pid));
-                content.unsigned(process.instance);
-                content.optional(*created, Content::number);
-            }
+            open_content(content, open)?;
         }
         CollectionChange::Original(original) | CollectionChange::Archive(original) => {
             content.number(if matches!(change, CollectionChange::Original(_)) {
@@ -526,12 +665,42 @@ fn change_content(content: &mut Content, change: &CollectionChange) -> Result<()
             } else {
                 2
             });
-            content.bytes(&original.id);
-            content.optional(original.account, |content, account| content.bytes(&account));
-            content.bytes(&original.dedup_key);
-            content.number(original.archived_utc_micros);
-            content.values(&original.values)?;
+            original_content(content, original)?;
+        }
+        CollectionChange::TrackProcesses { previous, next } => {
+            content.number(3);
+            open_content(content, previous)?;
+            open_content(content, next)?;
+        }
+        CollectionChange::CloseOnRemove { previous, original } => {
+            content.number(4);
+            open_content(content, previous)?;
+            original_content(content, original)?;
         }
     }
     Ok(())
+}
+
+fn open_content(content: &mut Content, open: &OpenSession) -> Result<(), StoreIssue> {
+    content.bytes(&open.id);
+    content.optional(open.account, |content, account| content.bytes(&account));
+    content.number(open.state as i64);
+    content.endpoint(open.start.as_ref())?;
+    content.endpoint(open.end_candidate.as_ref())?;
+    content.endpoint(open.last_reliable.as_ref())?;
+    content.unsigned(open.processes.len() as u64);
+    for (process, created) in &open.processes {
+        content.number(i64::from(process.pid));
+        content.unsigned(process.instance);
+        content.optional(*created, Content::number);
+    }
+    Ok(())
+}
+
+fn original_content(content: &mut Content, original: &OriginalSession) -> Result<(), StoreIssue> {
+    content.bytes(&original.id);
+    content.optional(original.account, |content, account| content.bytes(&account));
+    content.bytes(&original.dedup_key);
+    content.number(original.archived_utc_micros);
+    content.values(&original.values)
 }

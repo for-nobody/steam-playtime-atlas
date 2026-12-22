@@ -8,6 +8,12 @@ pub mod lifecycle;
     reason = "The storage connections are used by the M3 test host until the storage CLI is wired"
 )]
 mod storage;
+#[cfg(windows)]
+#[allow(
+    dead_code,
+    reason = "Timing is exercised by its integration targets before product wiring"
+)]
+mod timing;
 
 const VERSION_LINE: &str = concat!("PlaytimeAtlas ", env!("CARGO_PKG_VERSION"), "\n");
 

@@ -4,7 +4,8 @@ param(
     [switch]$PauseForMonitor,
     [switch]$IncludeCollection,
     [switch]$IncludeStorage,
-    [ValidateRange(1, 3600)][int]$BuildTimeoutSeconds = 180
+    [ValidateRange(1, 3600)][int]$BuildTimeoutSeconds = 180,
+    [switch]$IncludeTiming
 )
 
 # Keep all emitted text independent of native diagnostics, user paths and registry data.
@@ -25,6 +26,11 @@ $m3Targets = [ordered]@{
     storage_engine=5; storage_bootstrap=8; storage_schema=9; storage_history=10
     storage_state=10; storage_writer=11; storage_recovery=9; storage_verify=9
 }
+$m4Targets = [ordered]@{
+    timing_clock=10; timing_sessions=10; timing_commit=11; timing_snapshot=10
+    timing_union=10; timing_days=10; timing_pipeline=11; timing_reference=11
+}
+if ($IncludeTiming) { $IncludeStorage = $true }
 if ($IncludeStorage) { $IncludeCollection = $true }
 $required = [ordered]@{}
 foreach ($name in $m1Targets.Keys) { $required[$name] = $m1Targets[$name] }
@@ -33,6 +39,9 @@ if ($IncludeCollection) {
 }
 if ($IncludeStorage) {
     foreach ($name in $m3Targets.Keys) { $required[$name] = $m3Targets[$name] }
+}
+if ($IncludeTiming) {
+    foreach ($name in $m4Targets.Keys) { $required[$name] = $m4Targets[$name] }
 }
 $executed = @{}
 
@@ -95,7 +104,29 @@ function Invoke-Program(
         Assert-Result $started 'launch'
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        Assert-Result ($process.WaitForExit(1000 * $Seconds)) 'timeout'
+        $peak = 0L
+        $handles = 0
+        if ($IncludeTiming -and $Isolated) {
+            $deadline = 1000 * $Seconds
+            do {
+                try {
+                    $process.Refresh()
+                    $peak = [Math]::Max($peak, $process.PeakWorkingSet64)
+                    $handles = [Math]::Max($handles, $process.HandleCount)
+                } catch [InvalidOperationException], [ComponentModel.Win32Exception] {
+                    # A short-lived process can exit between statistics reads.
+                }
+                $remaining = $deadline - $timer.ElapsedMilliseconds
+                $exited = $process.WaitForExit([int][Math]::Max(0, [Math]::Min(15, $remaining)))
+            } until ($exited -or $remaining -le 0)
+            Assert-Result $exited 'timeout'
+            try {
+                $process.Refresh()
+                $peak = [Math]::Max($peak, $process.PeakWorkingSet64)
+            } catch [InvalidOperationException], [ComponentModel.Win32Exception] {}
+        } else {
+            Assert-Result ($process.WaitForExit(1000 * $Seconds)) 'timeout'
+        }
         $timer.Stop()
         Assert-Result ($stdout.Wait(5000) -and $stderr.Wait(5000)) 'pipe-timeout'
         return @{
@@ -103,6 +134,8 @@ function Invoke-Program(
             Out = $stdout.Result
             Err = $stderr.Result
             Ms = [Math]::Round($timer.Elapsed.TotalMilliseconds, 3)
+            Peak = $peak
+            Handles = $handles
         }
     } finally {
         try {
@@ -207,6 +240,16 @@ function Test-Target([string]$Key, [int]$Minimum) {
             Write-Host "STORAGE $Key $($row.Value.Trim())"
         }
     }
+    if ($IncludeTiming) {
+        Write-Resource $Key $test
+        if ($Key -match '/timing_') {
+            Assert-Result ($passed -eq $Minimum) 'timing-test-count'
+            Assert-Result ($test.Peak -gt 0) 'timing-peak-unavailable'
+            foreach ($row in [regex]::Matches($test.Out, '(?m)^M4[A-H]-0[1-9] [A-Za-z0-9_.,:+ =/-]+\r?$')) {
+                Write-Host "TIMING $Key $($row.Value.Trim())"
+            }
+        }
+    }
     Test-Workspace
     $executed[$Key] = $passed
 }
@@ -260,6 +303,34 @@ function Test-WriterG01 {
     Test-Workspace
 }
 
+function Write-Resource([string]$Key, $Result) {
+    Write-Host "PERF $Key elapsed_ms=$($Result.Ms) peak_working_set_bytes=$($Result.Peak) sampled_max_handles=$($Result.Handles)"
+}
+
+function Test-TimingG01 {
+    $key = 'release/timing_pipeline'
+    Assert-Result ($builds.ContainsKey($key)) 'missing-test-target'
+    $test = Invoke-Program $builds[$key] 'g01_pair_commit_and_summarize --exact --show-output' 120 -Isolated
+    Assert-Result (($test.Out + $test.Err) -cnotmatch 'sample-[a-f0-9]{16}') 'marker-in-output'
+    $totals = [regex]::Matches($test.Out, '(?m)^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; 0 measured; (\d+) filtered out;')
+    Assert-Result ($totals.Count -eq 1) 'timing-g01-test-summary'
+    $counts = $totals[0].Groups
+    Write-Host "TIMING exact exit=$($test.Code) passed=$($counts[1].Value) failed=$($counts[2].Value) ignored=$($counts[3].Value) filtered=$($counts[4].Value)"
+    Assert-Result ($test.Code -eq 0 -and [int]$counts[1].Value -eq 1 -and
+        [int]$counts[2].Value -eq 0 -and [int]$counts[3].Value -eq 0 -and
+        [int]$counts[4].Value -eq ($executed[$key] - 1)) 'timing-g01-test-count'
+    $expected = @(
+        'G01 timing_first lines=6 observations=5 other=1 previous=233 current=216 originals=1 open=0 reviews=0 app_s=3600 day_s=3600 global_s=3600'
+        'G01 timing_reopen originals=1 version=1 global_s=3600'
+        'G01 timing_repeat runs=3 new_observations=0 new_originals=0 previous=233 current=216 revisions=0'
+    )
+    $rows = @([regex]::Matches($test.Out, '(?m)^G01 timing_[^\r\n]*\r?$') | ForEach-Object { $_.Value.Trim() })
+    Assert-Result (($rows -join [char]10) -ceq ($expected -join [char]10)) 'timing-g01-values'
+    foreach ($row in $rows) { Write-Host $row }
+    Write-Resource 'm4/g01' $test
+    Test-Workspace
+}
+
 function Test-Deployment {
     Assert-Result ($builds.ContainsKey('product/PlaytimeAtlas') -and
         $builds.ContainsKey('release/storage_verify')) 'missing-release'
@@ -308,6 +379,7 @@ function Test-Entry([string]$Label, [string]$Arguments, [int]$Code, [string]$Acc
     if ($AcceptedOut) { $out = $AcceptedOut + [char]10 }
     if ($AcceptedErr) { $err = $AcceptedErr + [char]10 }
     Write-Host "APP $Label exit=$($result.Code) stdout=$($result.Out.Length) stderr=$($result.Err.Length) ms=$($result.Ms)"
+    if ($IncludeTiming) { Write-Resource "app/$Label" $result }
     Assert-Result ($result.Code -eq $Code) "exit-expected-$Code"
     Assert-Result ($result.Out -ceq $out -and $result.Err -ceq $err) 'output-mismatch'
     Test-Workspace
@@ -368,6 +440,9 @@ try {
         if ($IncludeStorage) {
             foreach ($name in $m3Targets.Keys) { $arguments += " --test $name" }
         }
+        if ($IncludeTiming) {
+            foreach ($name in $m4Targets.Keys) { $arguments += " --test $name" }
+        }
         Build-Targets 'release' $arguments $true
     }
     Invoke-Check 'build-release' {
@@ -414,7 +489,8 @@ try {
             if ($profile -eq 'release' -and ($name -eq 'PlaytimeAtlas' -or
                 (!$IncludeCollection -and $name -eq 'steam_playtime_atlas'))) { continue }
             $key = "$profile/$name"
-            Invoke-Check $key { Test-Target $key $required[$name] }
+            $minimum = $required[$name]
+            Invoke-Check $key { Test-Target $key $minimum }
         }
         if ($IncludeCollection) {
             $m1 = 0
@@ -427,10 +503,16 @@ try {
                 foreach ($name in $m3Targets.Keys) { $m3 += [int]$executed["$profile/$name"] }
                 Write-Host "SUMMARY profile=$profile m3Integration=$m3"
             }
+            if ($IncludeTiming) {
+                $m4 = 0
+                foreach ($name in $m4Targets.Keys) { $m4 += [int]$executed["$profile/$name"] }
+                Write-Host "SUMMARY profile=$profile m4Integration=$m4"
+            }
         }
     }
     if ($IncludeCollection) { Invoke-Check 'm2/g01' { Test-G01 } }
     if ($IncludeStorage) { Invoke-Check 'm3/g01' { Test-WriterG01 } }
+    if ($IncludeTiming) { Invoke-Check 'm4/g01' { Test-TimingG01 } }
     Invoke-Check 'app/default' { Test-Entry 'default' '' 3 }
     foreach ($mode in 'once','tray','dashboard','report') {
         Invoke-Check "app/$mode" { Test-Entry $mode "--$mode" 3 }
