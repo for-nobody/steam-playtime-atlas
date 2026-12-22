@@ -8,6 +8,8 @@ A lightweight, privacy-first Steam playtime tracker for Windows, built with Rust
 
 **M3B · Database initialization and current-user key protection verified.** The offline Windows 11 x64 VM passed 90 Debug regression tests and eight initialization tests in each build profile. Two standard accounts independently verified file access restrictions and DPAPI user scope on synthetic data. [M3B acceptance record](docs/tasks/complete_tasks/M3B_DPAPI_AND_DATABASE_BOOTSTRAP.md)
 
+**M3C · Versioned schema and storage types verified.** The offline Windows 11 x64 VM passed 99 Debug regression tests and nine schema tests in each build profile. The storage library rejects incompatible databases and retains only the defined structured fields. [M3C acceptance record](docs/tasks/complete_tasks/M3C_SCHEMA_AND_DATA_CONTRACTS.md)
+
 ## Build and check the version on Windows
 
 Use stable Rust for `x86_64-pc-windows-msvc`, the MSVC C++ build tools and a Windows SDK. Prepare the locked native dependencies below before running these commands. Run them from the repository root in PowerShell with the default Cargo target directory.
@@ -99,6 +101,8 @@ Steam Playtime Atlas 是一款面向 Windows 的本地 Steam 游戏时间记录�
 M3A 已在断网的 Windows 11 x64 虚拟机通过 SQLCipher 构建和连接验收。离线构建需预备锁定的 Cargo 缓存、MSVC C++ 工具、Windows SDK 和 Windows 原生 Perl。存储专项使用隔离的合成数据库和独立的普通 SQLite 命令行工具。
 
 M3B 已通过当前用户密钥封装与数据库初始化验收。断网客体通过 90 项 Debug 回归，初始化专项在 Debug 和 Release 各通过 8 项。两个普通账户分别验证了原文件的访问限制和可读对照封装的 DPAPI 用户范围。[M3B 验收记录](docs/tasks/complete_tasks/M3B_DPAPI_AND_DATABASE_BOOTSTRAP.md)
+
+M3C 已通过首版库结构、兼容性和最小留存验收。断网客体通过 99 项 Debug 回归，库结构专项在 Debug 和 Release 各通过 9 项。[M3C 验收记录](docs/tasks/complete_tasks/M3C_SCHEMA_AND_DATA_CONTRACTS.md)
 
 [立项与文档索引](docs/initial_need/00_PROJECT_PROPOSAL.md) · [产品需求](docs/initial_need/01_PRODUCT_REQUIREMENTS.md) · [架构与运行方式](docs/initial_need/02_SYSTEM_ARCHITECTURE.md) · [虚拟机验收计划](docs/initial_need/07_ACCEPTANCE_CRITERIA.md)
 

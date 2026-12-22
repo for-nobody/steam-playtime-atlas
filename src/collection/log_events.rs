@@ -27,6 +27,25 @@ pub struct LocalTimestamp {
     pub second: u8,
 }
 
+impl LocalTimestamp {
+    pub(crate) fn is_valid(self) -> bool {
+        let year = self.year;
+        let leap_year =
+            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+        let days_in_month = match self.month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => 28 + u8::from(leap_year),
+            _ => return false,
+        };
+        (1..=9999).contains(&year)
+            && (1..=days_in_month).contains(&self.day)
+            && self.hour < 24
+            && self.minute < 60
+            && self.second < 60
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum AppIdentity {
     Steam(u32),
@@ -181,19 +200,5 @@ fn parse_timestamp(text: &str) -> Option<LocalTimestamp> {
         minute: decimal(&text[14..16])?,
         second: decimal(&text[17..])?,
     };
-    let year = timestamp.year;
-    let leap_year =
-        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let days_in_month = match timestamp.month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => 28 + u8::from(leap_year),
-        _ => return None,
-    };
-    (year != 0
-        && (1..=days_in_month).contains(&timestamp.day)
-        && timestamp.hour < 24
-        && timestamp.minute < 60
-        && timestamp.second < 60)
-        .then_some(timestamp)
+    timestamp.is_valid().then_some(timestamp)
 }
