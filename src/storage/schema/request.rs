@@ -1,6 +1,6 @@
-use super::{SessionValues, StoreIssue, valid_utc};
+use super::{Endpoint, SessionValues, StoreIssue, valid_utc};
 use crate::collection::incremental::Sha256;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
@@ -13,6 +13,7 @@ pub(super) enum Kind {
     SuggestionDecision = 2,
     AppPolicy = 3,
     Alias = 4,
+    Collection = 5,
 }
 
 pub(super) struct Content(Zeroizing<Vec<u8>>);
@@ -33,7 +34,11 @@ impl Content {
         self.bytes(&value.to_be_bytes());
     }
 
-    fn optional<T>(&mut self, value: Option<T>, write: impl FnOnce(&mut Self, T)) {
+    pub(super) fn unsigned(&mut self, value: u64) {
+        self.bytes(&value.to_be_bytes());
+    }
+
+    pub(super) fn optional<T>(&mut self, value: Option<T>, write: impl FnOnce(&mut Self, T)) {
         self.0.push(u8::from(value.is_some()));
         if let Some(value) = value {
             write(self, value);
@@ -57,29 +62,34 @@ impl Content {
         self.number(values.reason_confidence as i64);
         self.number(i64::from(values.excluded));
         for point in [&values.start, &values.end, &values.last_reliable] {
-            self.0.push(u8::from(point.is_some()));
-            if let Some(point) = point {
-                point.check().map_err(|_| StoreIssue::InvalidInput)?;
-                let local = point
-                    .local
-                    .map(|local| local.encode())
-                    .transpose()
-                    .map_err(|_| StoreIssue::InvalidInput)?;
-                self.optional(local, |bytes, (date, micros)| {
-                    bytes.bytes(date.as_bytes());
-                    bytes.number(micros);
-                });
-                self.optional(point.utc_micros, Self::number);
-                self.optional(point.offset_minutes.map(i64::from), Self::number);
-                self.optional(point.daylight.map(i64::from), Self::number);
-                self.number(point.precision as i64);
-                self.number(point.source as i64);
-                self.optional(point.zone.as_ref(), |bytes, (kind, name)| {
-                    bytes.number(*kind as i64);
-                    bytes.number(name.len() as i64);
-                    bytes.bytes(name.as_bytes());
-                });
-            }
+            self.endpoint(point.as_ref())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn endpoint(&mut self, point: Option<&Endpoint>) -> Result<(), StoreIssue> {
+        self.0.push(u8::from(point.is_some()));
+        if let Some(point) = point {
+            point.check().map_err(|_| StoreIssue::InvalidInput)?;
+            let local = point
+                .local
+                .map(|local| local.encode())
+                .transpose()
+                .map_err(|_| StoreIssue::InvalidInput)?;
+            self.optional(local, |bytes, (date, micros)| {
+                bytes.bytes(date.as_bytes());
+                bytes.number(micros);
+            });
+            self.optional(point.utc_micros, Self::number);
+            self.optional(point.offset_minutes.map(i64::from), Self::number);
+            self.optional(point.daylight.map(i64::from), Self::number);
+            self.number(point.precision as i64);
+            self.number(point.source as i64);
+            self.optional(point.zone.as_ref(), |bytes, (kind, name)| {
+                bytes.number(*kind as i64);
+                bytes.number(name.len() as i64);
+                bytes.bytes(name.as_bytes());
+            });
         }
         Ok(())
     }
@@ -106,7 +116,7 @@ impl Request {
         })
     }
 
-    pub(super) fn replay(&self, tx: &Transaction<'_>) -> Result<Option<i64>, StoreIssue> {
+    pub(super) fn replay(&self, tx: &Connection) -> Result<Option<i64>, StoreIssue> {
         let saved = tx
             .query_row(
                 "SELECT request_kind, content_digest, result_data_version
@@ -132,11 +142,16 @@ impl Request {
 
     pub(super) fn record(&self, tx: &Transaction<'_>) -> Result<i64, StoreIssue> {
         let version = advance_version(tx)?;
+        self.record_at(tx, version)?;
+        Ok(version)
+    }
+
+    pub(super) fn record_at(&self, tx: &Connection, version: i64) -> Result<(), StoreIssue> {
         tx.execute(
             "INSERT INTO write_requests VALUES (?1,?2,?3,?4)",
             params![self.id, self.kind as i64, self.digest, version],
         )?;
-        Ok(version)
+        Ok(())
     }
 }
 

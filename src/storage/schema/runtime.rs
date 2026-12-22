@@ -1,15 +1,21 @@
-use super::{Store, StoreIssue, request};
+#[cfg(test)]
+use super::request;
+use super::{Store, StoreIssue};
 use crate::collection::incremental::CursorState;
 use rusqlite::Transaction;
 
 #[path = "runtime/cursors.rs"]
 mod cursors;
+pub(super) use cursors::restore as restore_cursor_in;
 #[path = "runtime/games.rs"]
 mod games;
 #[path = "runtime/open.rs"]
 mod open;
+pub(super) use open::has_open;
 #[path = "runtime/reviews.rs"]
 mod reviews;
+#[path = "runtime/writer.rs"]
+pub(crate) mod writer;
 
 #[allow(
     unused_imports,
@@ -37,11 +43,9 @@ impl Store {
         Ok(state)
     }
 
-    pub(crate) fn runtime_write(&mut self) -> Result<RuntimeWrite<'_>, StoreIssue> {
-        Ok(RuntimeWrite {
-            tx: self.write_transaction()?,
-            business_changed: false,
-        })
+    #[cfg(test)]
+    pub(crate) fn test_runtime_write(&mut self) -> Result<RuntimeWrite<'_>, StoreIssue> {
+        Ok(RuntimeWrite::new(self.write_transaction()?))
     }
 }
 
@@ -50,11 +54,21 @@ impl RuntimeWrite<'_> {
         cursors::restore(&self.tx)
     }
 
+    #[cfg(test)]
     pub(crate) fn commit(self) -> Result<(), StoreIssue> {
         if self.business_changed {
             request::advance_version(&self.tx)?;
         }
         self.tx.commit()?;
         Ok(())
+    }
+}
+
+impl<'db> RuntimeWrite<'db> {
+    fn new(tx: Transaction<'db>) -> Self {
+        Self {
+            tx,
+            business_changed: false,
+        }
     }
 }

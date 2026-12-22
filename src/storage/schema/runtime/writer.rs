@@ -1,0 +1,537 @@
+use super::super::request::{Content, Kind, Request, RequestId, advance_version};
+use super::super::{DatabaseState, OriginalSession, Store, StoreIssue, database_state, encode_app};
+use super::{OpenSession, PendingReview, RuntimeWrite, cursors};
+use crate::collection::app_names::{NameInputs, NameSource};
+use crate::collection::dual_logs::ReadLimits;
+use crate::collection::incremental::{AcceptIssue, CursorState, ReconciledSource};
+use crate::collection::log_events::{Action, AppIdentity, Observation};
+use crate::collection::pipeline::{CollectionIssue, Coverage, PreparedCollection, collect_local};
+use rusqlite::{Connection, Transaction};
+use std::path::Path;
+use std::sync::Arc;
+
+pub(crate) struct CollectionBase {
+    database: DatabaseState,
+    cursor: CursorState,
+}
+
+impl CollectionBase {
+    pub(crate) fn scan(
+        &self,
+        source: Option<&Path>,
+        limits: ReadLimits,
+        names: &NameInputs,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<CollectionCandidate<'_>, CollectionIssue> {
+        let prepared = collect_local(source, &self.cursor, limits, names, cancelled)?;
+        Ok(CollectionCandidate {
+            base: self,
+            prepared,
+            identity: Arc::new(()),
+        })
+    }
+
+    fn check(&self, db: &Connection, current: DatabaseState) -> Result<CursorState, StoreIssue> {
+        if current.device_id != self.database.device_id {
+            return Err(StoreIssue::Conflict);
+        }
+        let cursor = cursors::restore(db)?;
+        if cursor != self.cursor {
+            return Err(StoreIssue::StaleCursor);
+        }
+        if current.data_version != self.database.data_version {
+            return Err(StoreIssue::StaleBusiness);
+        }
+        Ok(cursor)
+    }
+}
+
+pub(crate) struct CollectionCandidate<'base> {
+    base: &'base CollectionBase,
+    prepared: PreparedCollection,
+    identity: Arc<()>,
+}
+
+pub(crate) struct ObservationClaim<'candidate> {
+    identity: &'candidate Arc<()>,
+    index: usize,
+    observation: &'candidate Observation,
+}
+
+impl ObservationClaim<'_> {
+    pub(crate) fn observation(&self) -> &Observation {
+        self.observation
+    }
+}
+
+pub(crate) enum CollectionChange {
+    Open(OpenSession),
+    Original(OriginalSession),
+    Archive(OriginalSession),
+}
+
+impl CollectionChange {
+    fn app(&self) -> AppIdentity {
+        match self {
+            Self::Open(value) => value.app,
+            Self::Original(value) | Self::Archive(value) => value.app,
+        }
+    }
+
+    fn has_anchor(&self, observation: &Observation) -> bool {
+        let endpoints = match self {
+            Self::Open(value) => [&value.start, &value.end_candidate, &value.last_reliable],
+            Self::Original(value) | Self::Archive(value) => [
+                &value.values.start,
+                &value.values.end,
+                &value.values.last_reliable,
+            ],
+        };
+        endpoints.into_iter().flatten().any(|endpoint| {
+            endpoint
+                .local
+                .is_some_and(|point| point.time == observation.time)
+        })
+    }
+}
+
+pub(crate) struct CollectionResults {
+    identity: Arc<()>,
+    claimed: Vec<bool>,
+    changes: Vec<(Vec<usize>, CollectionChange)>,
+}
+
+impl CollectionResults {
+    pub(crate) fn apply(
+        &mut self,
+        claims: &[ObservationClaim<'_>],
+        change: CollectionChange,
+    ) -> Result<(), StoreIssue> {
+        if claims.is_empty()
+            || !claims
+                .iter()
+                .any(|claim| change.has_anchor(claim.observation))
+        {
+            return Err(StoreIssue::UnhandledObservation);
+        }
+        let mut indices = Vec::with_capacity(claims.len());
+        for claim in claims {
+            if !Arc::ptr_eq(claim.identity, &self.identity)
+                || claim.observation.app != change.app()
+                || self.claimed.get(claim.index) != Some(&false)
+            {
+                return Err(StoreIssue::UnhandledObservation);
+            }
+            indices.push(claim.index);
+        }
+        indices.sort_unstable();
+        if indices.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(StoreIssue::UnhandledObservation);
+        }
+        for &index in &indices {
+            self.claimed[index] = true;
+        }
+        self.changes.push((indices, change));
+        Ok(())
+    }
+}
+
+impl<'base> CollectionCandidate<'base> {
+    pub(crate) fn sources(&self) -> &[ReconciledSource; 2] {
+        self.prepared.sources()
+    }
+
+    pub(crate) fn observations(&self) -> impl Iterator<Item = ObservationClaim<'_>> {
+        self.sources()
+            .iter()
+            .flat_map(ReconciledSource::new_observations)
+            .enumerate()
+            .map(|(index, observation)| ObservationClaim {
+                identity: &self.identity,
+                index,
+                observation,
+            })
+    }
+
+    pub(crate) fn results(&self) -> CollectionResults {
+        CollectionResults {
+            identity: Arc::clone(&self.identity),
+            claimed: vec![false; self.observations().count()],
+            changes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn bind(
+        self,
+        request_id: RequestId,
+        results: CollectionResults,
+        reviews: Vec<PendingReview>,
+    ) -> Result<CollectionCommit<'base>, StoreIssue> {
+        if !Arc::ptr_eq(&self.identity, &results.identity)
+            || results.claimed.iter().any(|assigned| !assigned)
+        {
+            return Err(StoreIssue::UnhandledObservation);
+        }
+        if reviews.len()
+            > self
+                .sources()
+                .iter()
+                .map(|source| source.batch.observations.len())
+                .sum()
+        {
+            return Err(StoreIssue::ReviewRequired);
+        }
+        let accepted = self
+            .prepared
+            .accepted_against(&self.base.cursor, !reviews.is_empty())
+            .map_err(accept_issue)?;
+        let mut content = Content::new(b"collection");
+        content.bytes(&self.base.database.device_id);
+        content.unsigned(self.base.database.data_version);
+        checkpoint_content(&mut content, &self.base.cursor);
+        checkpoint_content(&mut content, &accepted.state);
+        content.unsigned(results.claimed.len() as u64);
+        for claim in self.observations() {
+            observation_content(&mut content, claim.observation)?;
+        }
+        content.unsigned(results.changes.len() as u64);
+        for (indices, change) in &results.changes {
+            content.unsigned(indices.len() as u64);
+            for &index in indices {
+                content.unsigned(index as u64);
+            }
+            change_content(&mut content, change)?;
+        }
+        content.unsigned(reviews.len() as u64);
+        for review in &reviews {
+            content.bytes(&review.id);
+            content.unsigned(review.generation);
+            content.number(cursors::encode_reason(review.reason));
+            content.unsigned(review.bytes.start);
+            content.unsigned(review.bytes.end);
+            encode_identity(&mut content, review.app)?;
+            content.optional(review.session, |value, id| value.bytes(&id));
+            content.endpoint(review.first_known.as_ref())?;
+            content.endpoint(review.last_known.as_ref())?;
+        }
+        let names = self.prepared.details.names.as_ref();
+        content.unsigned(names.map_or(0, |report| report.apps.len() as u64));
+        for (app, name) in names.into_iter().flat_map(|report| &report.apps) {
+            encode_identity(&mut content, *app)?;
+            content.number(match name.source {
+                NameSource::Alias => 0,
+                NameSource::Manifest => 1,
+                NameSource::VerifiedCache => 2,
+                NameSource::KnownName => 3,
+                NameSource::Placeholder => 4,
+            });
+            content.number(i64::from(name.conflicting_manifests));
+            content.text(Some(&name.text))?;
+        }
+        Ok(CollectionCommit {
+            base: self.base,
+            prepared: self.prepared,
+            changes: results.changes,
+            reviews,
+            request: Request::new(request_id, Kind::Collection, &content)?,
+        })
+    }
+}
+
+pub(crate) struct CollectionCommit<'base> {
+    base: &'base CollectionBase,
+    prepared: PreparedCollection,
+    changes: Vec<(Vec<usize>, CollectionChange)>,
+    reviews: Vec<PendingReview>,
+    request: Request,
+}
+
+impl CollectionCommit<'_> {
+    pub(crate) fn coverage(&self) -> Coverage {
+        self.prepared.details.coverage
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CollectionReceipt {
+    Applied(i64),
+    Replay(i64),
+    Unchanged(i64),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CollectionResolution {
+    Committed(i64),
+    Retry,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CollectionStage {
+    Names,
+    Change(usize),
+    Checkpoint,
+    Receipt,
+    Committed,
+}
+
+impl Store {
+    pub(crate) fn collection_base(&mut self) -> Result<CollectionBase, StoreIssue> {
+        let tx = self.database.connection.transaction()?;
+        let database = database_state(&tx)?;
+        let cursor = cursors::restore(&tx)?;
+        tx.commit()?;
+        Ok(CollectionBase { database, cursor })
+    }
+
+    pub(crate) fn commit_collection(
+        &mut self,
+        batch: &CollectionCommit<'_>,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<CollectionReceipt, StoreIssue> {
+        self.commit_collection_inner(
+            batch,
+            &mut cancelled,
+            #[cfg(test)]
+            |_| Ok(()),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_commit_collection(
+        &mut self,
+        batch: &CollectionCommit<'_>,
+        gate: impl FnMut(CollectionStage) -> Result<(), StoreIssue>,
+    ) -> Result<CollectionReceipt, StoreIssue> {
+        self.commit_collection_inner(batch, &mut || false, gate)
+    }
+
+    fn commit_collection_inner(
+        &mut self,
+        batch: &CollectionCommit<'_>,
+        cancelled: &mut dyn FnMut() -> bool,
+        #[cfg(test)] mut gate: impl FnMut(CollectionStage) -> Result<(), StoreIssue>,
+    ) -> Result<CollectionReceipt, StoreIssue> {
+        let result = self.write_collection(
+            batch,
+            cancelled,
+            #[cfg(test)]
+            &mut gate,
+        );
+        if result == Err(StoreIssue::CommitUncertain) {
+            self.write_uncertain = true;
+        }
+        #[cfg(test)]
+        if matches!(result, Ok(CollectionReceipt::Applied(_)))
+            && gate(CollectionStage::Committed).is_err()
+        {
+            self.write_uncertain = true;
+            return Err(StoreIssue::CommitUncertain);
+        }
+        result
+    }
+
+    fn write_collection(
+        &mut self,
+        batch: &CollectionCommit<'_>,
+        cancelled: &mut dyn FnMut() -> bool,
+        #[cfg(test)] gate: &mut impl FnMut(CollectionStage) -> Result<(), StoreIssue>,
+    ) -> Result<CollectionReceipt, StoreIssue> {
+        check_cancelled(cancelled)?;
+        let tx = self.write_transaction()?;
+        check_cancelled(cancelled)?;
+        let current = database_state(&tx)?;
+        if current.device_id != batch.base.database.device_id {
+            return Err(StoreIssue::Conflict);
+        }
+        if let Some(version) = batch.request.replay(&tx)? {
+            return Ok(CollectionReceipt::Replay(version));
+        }
+        let confirmed = batch.base.check(&tx, current)?;
+        let accepted = batch
+            .prepared
+            .accepted_against(&confirmed, !batch.reviews.is_empty())
+            .map_err(accept_issue)?;
+        let mut writer = RuntimeWrite::new(tx);
+        if let Some(names) = &batch.prepared.details.names {
+            writer = writer.stage_names(names)?;
+        }
+        #[cfg(test)]
+        gate(CollectionStage::Names)?;
+        for (indices, change) in &batch.changes {
+            check_cancelled(cancelled)?;
+            writer = match change {
+                CollectionChange::Open(open) => writer.stage_open(open)?,
+                CollectionChange::Archive(original) => writer.stage_archive(original)?,
+                CollectionChange::Original(original) => writer.stage_original(original)?,
+            };
+            #[cfg(test)]
+            gate(CollectionStage::Change(indices[0]))?;
+            #[cfg(not(test))]
+            let _ = indices;
+        }
+        writer = writer.stage_checkpoint(&confirmed, accepted, &batch.reviews)?;
+        #[cfg(test)]
+        gate(CollectionStage::Checkpoint)?;
+        let version = if writer.business_changed {
+            advance_version(&writer.tx)?
+        } else {
+            i64::try_from(current.data_version).map_err(|_| StoreIssue::InvalidMetadata)?
+        };
+        if !writer.business_changed && confirmed.same_progress(&accepted.state) {
+            return Ok(CollectionReceipt::Unchanged(version));
+        }
+        batch.request.record_at(&writer.tx, version)?;
+        #[cfg(test)]
+        gate(CollectionStage::Receipt)?;
+        check_cancelled(cancelled)?;
+        finish_commit(writer.tx)?;
+        Ok(CollectionReceipt::Applied(version))
+    }
+
+    pub(crate) fn resolve_collection(
+        &mut self,
+        batch: &CollectionCommit<'_>,
+    ) -> Result<CollectionResolution, StoreIssue> {
+        if self.write_uncertain {
+            return Err(StoreIssue::CommitUncertain);
+        }
+        let tx = self.database.connection.transaction()?;
+        let current = database_state(&tx)?;
+        if current.device_id != batch.base.database.device_id {
+            return Err(StoreIssue::Conflict);
+        }
+        if let Some(version) = batch.request.replay(&tx)? {
+            return Ok(CollectionResolution::Committed(version));
+        }
+        batch.base.check(&tx, current)?;
+        Ok(CollectionResolution::Retry)
+    }
+}
+
+fn finish_commit(tx: Transaction<'_>) -> Result<(), StoreIssue> {
+    let Err(error) = tx.execute_batch("COMMIT") else {
+        return Ok(());
+    };
+    // BUSY can leave the transaction open. Roll back explicitly and release
+    // the writer slot. With no confirmed rollback, only a fresh connection
+    // and the persisted request can determine the outcome.
+    if tx.is_autocommit() || tx.rollback().is_err() {
+        return Err(StoreIssue::CommitUncertain);
+    }
+    match StoreIssue::from(error) {
+        StoreIssue::Busy => Err(StoreIssue::CommitBusy),
+        error => Err(error),
+    }
+}
+
+fn check_cancelled(cancelled: &mut dyn FnMut() -> bool) -> Result<(), StoreIssue> {
+    if cancelled() {
+        return Err(StoreIssue::Cancelled);
+    }
+    Ok(())
+}
+
+fn accept_issue(issue: AcceptIssue) -> StoreIssue {
+    match issue {
+        AcceptIssue::StaleBase => StoreIssue::StaleCursor,
+        AcceptIssue::ReviewRequired => StoreIssue::ReviewRequired,
+    }
+}
+
+fn encode_identity(content: &mut Content, app: AppIdentity) -> Result<(), StoreIssue> {
+    content.bytes(&encode_app(app).map_err(|_| StoreIssue::InvalidInput)?);
+    Ok(())
+}
+
+fn checkpoint_content(content: &mut Content, state: &CursorState) {
+    let checkpoint = state.checkpoint();
+    content.unsigned(checkpoint.version);
+    content.unsigned(checkpoint.generation);
+    for slot in checkpoint.slots {
+        content.optional(slot, |content, slot| {
+            content.unsigned(slot.generation);
+            content.unsigned(slot.volume);
+            content.bytes(&slot.file);
+            content.unsigned(slot.position.offset);
+            content.unsigned(slot.position.next_line);
+            content.unsigned(slot.last_length);
+            content.number(i64::from(slot.boundary_version));
+            content.bytes(&slot.first);
+            content.bytes(&slot.last);
+            content.optional(slot.waiting, |content, (first, last)| {
+                content.bytes(&first);
+                content.bytes(&last);
+            });
+            content.unsigned(slot.review_until);
+            content.number(cursors::encode_reason(slot.review_reason));
+        });
+    }
+}
+
+fn observation_content(content: &mut Content, event: &Observation) -> Result<(), StoreIssue> {
+    use crate::collection::log_events::LogRole;
+    content.number(match event.source.role {
+        LogRole::Previous => 0,
+        LogRole::Current => 1,
+    });
+    content.unsigned(event.source.bytes.start);
+    content.unsigned(event.source.bytes.end);
+    content.unsigned(event.source.number);
+    content.bytes(&event.time.year.to_be_bytes());
+    content.bytes(&[
+        event.time.month,
+        event.time.day,
+        event.time.hour,
+        event.time.minute,
+        event.time.second,
+    ]);
+    encode_identity(content, event.app)?;
+    match event.action {
+        Action::Add { pid } => {
+            content.number(0);
+            content.number(i64::from(pid));
+        }
+        Action::StopTracking { pid, exit_code } => {
+            content.number(1);
+            content.number(i64::from(pid));
+            content.optional(exit_code.map(i64::from), Content::number);
+        }
+        Action::RemoveFromRunningList => content.number(2),
+    }
+    Ok(())
+}
+
+fn change_content(content: &mut Content, change: &CollectionChange) -> Result<(), StoreIssue> {
+    encode_identity(content, change.app())?;
+    match change {
+        CollectionChange::Open(open) => {
+            content.number(0);
+            content.bytes(&open.id);
+            content.optional(open.account, |content, account| content.bytes(&account));
+            content.number(open.state as i64);
+            content.endpoint(open.start.as_ref())?;
+            content.endpoint(open.end_candidate.as_ref())?;
+            content.endpoint(open.last_reliable.as_ref())?;
+            content.unsigned(open.processes.len() as u64);
+            for (process, created) in &open.processes {
+                content.number(i64::from(process.pid));
+                content.unsigned(process.instance);
+                content.optional(*created, Content::number);
+            }
+        }
+        CollectionChange::Original(original) | CollectionChange::Archive(original) => {
+            content.number(if matches!(change, CollectionChange::Original(_)) {
+                1
+            } else {
+                2
+            });
+            content.bytes(&original.id);
+            content.optional(original.account, |content, account| content.bytes(&account));
+            content.bytes(&original.dedup_key);
+            content.number(original.archived_utc_micros);
+            content.values(&original.values)?;
+        }
+    }
+    Ok(())
+}

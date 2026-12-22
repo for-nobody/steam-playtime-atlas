@@ -49,6 +49,18 @@ impl PreparedCollection {
         self.batch.sources()
     }
 
+    #[allow(
+        dead_code,
+        reason = "The encrypted writer is internal to Windows storage"
+    )]
+    pub(crate) fn accepted_against(
+        &self,
+        confirmed: &CursorState,
+        retain_review: bool,
+    ) -> Result<&AcceptedBatch, AcceptIssue> {
+        self.batch.accepted_against(confirmed, retain_review)
+    }
+
     pub fn accept(
         self,
         confirmed: &CursorState,

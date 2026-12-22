@@ -94,17 +94,29 @@ pub fn dispatch(
     prefer_tray: bool,
     execute: impl FnOnce(Mode) -> Result<(), ExecutionError>,
 ) -> Response {
+    dispatch_response(args, prefer_tray, |mode| execution_response(execute(mode)))
+}
+
+fn execution_response(result: Result<(), ExecutionError>) -> Response {
+    match result {
+        Ok(()) => Response::success(""),
+        Err(ExecutionError::Failed(_)) => Response::error(1, "EXECUTION_FAILED\n"),
+        Err(ExecutionError::NotImplemented) => Response::error(3, "NOT_IMPLEMENTED\n"),
+    }
+}
+
+fn dispatch_response(
+    args: impl IntoIterator<Item = OsString>,
+    prefer_tray: bool,
+    execute: impl FnOnce(Mode) -> Response,
+) -> Response {
     let mode = match parse_mode(args) {
         Err(InvalidArgument) => return Response::error(2, "INVALID_ARGUMENT\n"),
         Ok(Mode::Version) => return Response::success(VERSION_LINE),
         Ok(Mode::DefaultLaunch) if prefer_tray => Mode::Tray,
         Ok(mode) => mode,
     };
-    match execute(mode) {
-        Ok(()) => Response::success(""),
-        Err(ExecutionError::Failed(_)) => Response::error(1, "EXECUTION_FAILED\n"),
-        Err(ExecutionError::NotImplemented) => Response::error(3, "NOT_IMPLEMENTED\n"),
-    }
+    execute(mode)
 }
 
 #[cfg(test)]

@@ -2,7 +2,9 @@
 
 A lightweight, privacy-first Steam playtime tracker for Windows, built with Rust, SQLite and standalone HTML dashboards.
 
-**M2 · Windows collection verified on Windows 11 x64.** Collection runs through the Rust library and a dedicated test host. The Windows executable recognizes the launch modes below. Only `--version` is operational. The collection demonstration uses synthetic files and an in-memory receiver. [Project brief](docs/initial_need/00_PROJECT_PROPOSAL.md) · [Task status](docs/tasks/README.md)
+**M3 · Encrypted storage verified on Windows 11 x64.** The offline VM passed 148 tests in each of Debug and Release and cross-account DPAPI and recovery checks. The isolated monitoring rerun recorded zero network events for the application, test hosts and their helper processes. [M3 acceptance record and M4 handoff](docs/tasks/complete_tasks/M3I_WINDOWS_VM_ACCEPTANCE.md)
+
+**M2 · Windows collection verified on Windows 11 x64.** Collection runs through the Rust library and a dedicated test host. The executable supports `--version` and read-only `--verify` on Windows. The collection demonstration uses synthetic files and an in-memory receiver. [Project brief](docs/initial_need/00_PROJECT_PROPOSAL.md) · [Task status](docs/tasks/README.md)
 
 **M3A · SQLCipher build and connections verified on Windows 11 x64.** The offline VM run passed 82 Debug regression tests and five storage tests in each build profile. [M3A acceptance record](docs/tasks/complete_tasks/M3A_SQLCIPHER_BUILD_AND_CONNECTIONS.md)
 
@@ -23,9 +25,9 @@ $LASTEXITCODE
 
 Release uses the Windows GUI subsystem. Double-clicking the executable exits silently. Pipe or redirect the output to read it from a shell. Debug builds use the console subsystem.
 
-## Prepare the M3A storage build
+## Prepare the encrypted storage build
 
-Use an x64 Developer PowerShell with MSVC `cl.exe`, `nmake.exe`, the Windows SDK, and Windows-native Perl. The Windows target selects the bundled SQLCipher and vendored OpenSSL source through `rusqlite`. Save the Cargo cache and the build tools outside the checkout. Set `OPENSSL_SRC_PERL` to the absolute path of the chosen native `perl.exe`. Set `OPENSSL_RUST_USE_NASM=0` for the tested build configuration. A standalone SQLite CLI is needed for the integration test that checks whether ordinary SQLite can read the encrypted fixture. Set `ATLAS_TEST_SQLITE3` to its absolute path before running the Cargo test suite.
+Use an x64 Developer PowerShell with MSVC `cl.exe`, `nmake.exe` and `dumpbin.exe`, the Windows SDK, and Windows-native Perl. The Windows target selects bundled SQLCipher and vendored OpenSSL through `rusqlite`. Save the Cargo cache and the build tools outside the checkout. Set `OPENSSL_SRC_PERL` to the absolute path of the chosen native `perl.exe` and `OPENSSL_RUST_USE_NASM=0` for the tested build configuration. Set `ATLAS_TEST_SQLITE3` to the absolute path of an independent, ordinary SQLite CLI for the encrypted-file negative control. The standalone Release executable uses the Windows system libraries and the x64 Microsoft Visual C++ runtime installed on the test machine.
 
 During tool preparation, populate the cache with `cargo fetch --locked --target x86_64-pc-windows-msvc`. After disconnecting the VM, use a clean Cargo target directory and run:
 
@@ -60,18 +62,37 @@ cargo test --locked --offline --release --test collection_pipeline g01_collect_a
 
 The verification script runs the M1 regressions and all six M2 test targets in Debug and Release. The standalone example reads two synthetic logs, accepts five observations, resumes with zero new observations, and reads five again with a fresh receiver. Both file offsets are checked on all three runs. The test receiver keeps its state in memory for the duration of a single process. [M2 collection details](docs/tasks/complete_tasks/M2F_COLLECTION_PIPELINE.md) · [Windows acceptance results](docs/tasks/complete_tasks/M2G_WINDOWS_VM_ACCEPTANCE.md)
 
-## M1 command-line behavior
+## Verify encrypted storage on Windows 11 x64
+
+Prepare the native tools, rustfmt, Clippy and the locked Cargo cache before disconnecting a Windows 11 x64 VM. Use a standard account in a VM with no personal data and no existing Atlas directory. Run the [M3 script](scripts/verify-m3.ps1) from the checkout or by its full path from another directory.
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path ([IO.Path]::GetTempPath()) ('atlas-build-' + [guid]::NewGuid().ToString('N'))
+& .\scripts\verify-m3.ps1
+$LASTEXITCODE
+```
+
+The script builds offline, runs the M1 and M2 regressions plus eight storage targets in Debug and Release, checks the in-memory and encrypted-store G01 cases, and runs the current Release executable from a separate directory. Exit code 0 covers these automated checks. For independent monitoring, run again with `-PauseForMonitor` on the isolated network and start the observer during the pause. Cross-account DPAPI, process and network observation, and deployment results are recorded in the task index. [Task status and acceptance records](docs/tasks/README.md)
+
+The library protects each database key with Windows DPAPI for the current user. Moving the database and its key envelope to another user or machine, reinstalling Windows, or losing the envelope can make the history unreadable. The executable currently has no user-facing initialization, sync, tray, report or editing mode.
+
+## Command-line behavior
 
 Pass at most one exact, lowercase option. The table describes the current exit codes and redirected output. Update the matching tests when a mode becomes operational.
 
 | Input or outcome | Exit code | Output |
 | --- | --- | --- |
 | `--version` | 0 | One line on stdout, `PlaytimeAtlas <package version>` |
+| `--verify` with an existing consistent database | 0 | `VERIFY_OK` on stdout |
+| `--verify` without an initialized database | 1 | `VERIFY_NOT_INITIALIZED` on stderr |
+| `--verify` when consistency could not be confirmed | 1 | A fixed category on stderr, such as `VERIFY_ACCESS_FAILED`, `VERIFY_BUSY`, `VERIFY_RECOVERY_REQUIRED`, `VERIFY_UNSUPPORTED`, `VERIFY_INCONSISTENT` or `VERIFY_FAILED` |
 | Execution failure | 1 | `EXECUTION_FAILED` on stderr |
 | Unknown, repeated, combined or extra arguments, including an empty string | 2 | `INVALID_ARGUMENT` on stderr |
-| No arguments, `--once`, `--tray`, `--dashboard`, `--report` or `--verify` | 3 | `NOT_IMPLEMENTED` on stderr |
+| No arguments, `--once`, `--tray`, `--dashboard` or `--report` | 3 | `NOT_IMPLEMENTED` on stderr |
 
-The planned default launch will sync once and open the offline report. Explicit `--once` will run silently. The remaining modes will provide tray monitoring, local editing, report generation and read-only verification, respectively.
+Run `& .\target\release\PlaytimeAtlas.exe --verify | Out-Host` to check the existing database under the current user's `%LOCALAPPDATA%\SteamPlaytimeAtlas`. The check does not initialize or repair the database, read Steam, or generate a report. Exit code 0 confirms consistency of the checked database. Steam log coverage is outside this check.
+
+The planned default launch will sync once and open the offline report. Explicit `--once` will run silently. The remaining modes will provide tray monitoring, local editing and report generation.
 
 ## What counts as playtime?
 
@@ -94,7 +115,11 @@ The application will make no Internet or LAN requests. Editing uses a short-live
 
 ## 中文说明
 
-Steam Playtime Atlas 是一款面向 Windows 的本地 Steam 游戏时间记录工具。M1 工程基础和 M2 采集均已通过 Windows 11 x64 虚拟机验收。正式程序仅支持查询版本号，双击会静默退出。M2 的 Rust 库和测试宿主已用合成输入验证目录发现、双日志读取、增量、重放和多库名称解析，采集进度仅在单个测试进程内保留。后续将支持场次存储、单游戏时长、全局重叠合并及逐场修正和撤销。
+Steam Playtime Atlas 是一款面向 Windows 的本地 Steam 游戏时间记录工具。M1 工程基础和 M2 采集均已通过 Windows 11 x64 虚拟机验收。正式程序支持查询版本号和只读核验现有库，双击会静默退出。M2 的 Rust 库和测试宿主已用合成输入验证目录发现、双日志读取、增量、重放和多库名称解析。
+
+M3 加密存储已通过 Windows 11 x64 虚拟机验收。Debug 和 Release 各通过 148 项，跨账户 DPAPI、进程中断恢复和只读核验通过。隔离观察复测中，正式程序、测试宿主及其辅助进程的网络事件均为 0。[M3 验收与 M4 交接](docs/tasks/complete_tasks/M3I_WINDOWS_VM_ACCEPTANCE.md)
+
+可运行 `& .\target\release\PlaytimeAtlas.exe --verify | Out-Host`，核验当前用户 `%LOCALAPPDATA%\SteamPlaytimeAtlas` 中已有的加密库。通过时输出 `VERIFY_OK` 并退出 0。缺库时输出 `VERIFY_NOT_INITIALIZED` 并退出 1。权限、忙、需恢复、不兼容和不一致会返回上表所列固定类别。核验不建库、不修复、不读取 Steam、不生成报告。结果只覆盖所核验数据库的一致性。
 
 在无个人数据的 Windows 11 x64 测试虚拟机中预先备好构建工具、rustfmt 和 Clippy。断网后用普通用户在仓库根运行 `& .\scripts\verify-m2.ps1`。退出码 0 表示 M1 回归和 M2 自动检查通过，隔离网络监测另行记录。上面的 G01 命令可单独复现首次读取、续读和冷启动。 [任务进度与验收记录](docs/tasks/README.md)
 
@@ -103,6 +128,12 @@ M3A 已在断网的 Windows 11 x64 虚拟机通过 SQLCipher 构建和连接验�
 M3B 已通过当前用户密钥封装与数据库初始化验收。断网客体通过 90 项 Debug 回归，初始化专项在 Debug 和 Release 各通过 8 项。两个普通账户分别验证了原文件的访问限制和可读对照封装的 DPAPI 用户范围。[M3B 验收记录](docs/tasks/complete_tasks/M3B_DPAPI_AND_DATABASE_BOOTSTRAP.md)
 
 M3C 已通过首版库结构、兼容性和最小留存验收。断网客体通过 99 项 Debug 回归，库结构专项在 Debug 和 Release 各通过 9 项。[M3C 验收记录](docs/tasks/complete_tasks/M3C_SCHEMA_AND_DATA_CONTRACTS.md)
+
+复验加密存储时，预备 x64 MSVC 的 `cl.exe`、`nmake.exe`、`dumpbin.exe`、Windows SDK、Windows 原生 Perl、rustfmt、Clippy 和锁定的 Cargo 缓存。将 `OPENSSL_SRC_PERL` 指向原生 Perl 的绝对路径，将 `OPENSSL_RUST_USE_NASM` 设为 `0`，将 `ATLAS_TEST_SQLITE3` 指向独立普通 SQLite 的绝对路径。Windows 目标通过 `rusqlite` 构建 SQLCipher 和 OpenSSL，Release 程序使用 Windows 系统库及系统安装的 x64 Visual C++ 运行库。
+
+断网后用普通测试账户在无个人数据、无既有 Atlas 目录的 Windows 11 x64 虚拟机中运行上面的 `verify-m3.ps1`。首次复建使用全新的 `CARGO_TARGET_DIR`。脚本在 Debug 和 Release 运行 M1、M2 和八个存储目标，复查两种 G01，并在独立目录运行本轮 Release 程序。退出 0 表示自动检查通过。隔离网络复测可加 `-PauseForMonitor`，在暂停时启动独立观察器。跨账户、进程、网络、分发的验收证据见任务索引。[任务进度与验收记录](docs/tasks/README.md)
+
+每个数据库密钥由当前 Windows 用户的 DPAPI 保护。更换账户或电脑、重装 Windows、丢失密钥封装都可能导致历史无法解密。正式程序当前提供版本查询和现有库核验，建库、同步、托盘、报告和编辑尚无可用入口。
 
 [立项与文档索引](docs/initial_need/00_PROJECT_PROPOSAL.md) · [产品需求](docs/initial_need/01_PRODUCT_REQUIREMENTS.md) · [架构与运行方式](docs/initial_need/02_SYSTEM_ARCHITECTURE.md) · [虚拟机验收计划](docs/initial_need/07_ACCEPTANCE_CRITERIA.md)
 

@@ -22,6 +22,8 @@ pub(crate) mod history;
 mod request;
 #[path = "schema/runtime.rs"]
 pub(crate) mod runtime;
+#[path = "schema/verification.rs"]
+pub(crate) mod verification;
 
 const APPLICATION_ID: i64 = 0x5350_4154; // SPAT
 const SCHEMA_VERSION: i64 = 1;
@@ -49,7 +51,14 @@ pub(crate) enum StoreIssue {
     CursorCorrupt,
     CursorNeedsReview(RestoreIssue),
     StaleCursor,
+    StaleBusiness,
     ReviewRequired,
+    UnhandledObservation,
+    Cancelled,
+    CommitBusy,
+    CommitUncertain,
+    StorageFull,
+    StorageIo,
     InvalidInput,
     ReadOnly,
     InvalidWriteSettings,
@@ -65,13 +74,14 @@ pub(crate) enum StoreIssue {
 
 impl From<SqlError> for StoreIssue {
     fn from(error: SqlError) -> Self {
-        if let SqlError::SqliteFailure(code, _) = &error
-            && matches!(
-                code.code,
-                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-            )
-        {
-            return Self::Busy;
+        use rusqlite::ErrorCode;
+        if let SqlError::SqliteFailure(code, _) = &error {
+            return match code.code {
+                ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Self::Busy,
+                ErrorCode::DiskFull => Self::StorageFull,
+                ErrorCode::SystemIoFailure => Self::StorageIo,
+                _ => Self::Query,
+            };
         }
         Self::Query
     }
@@ -98,6 +108,7 @@ pub(crate) struct HistoryRow {
 /// typed operations cross the store boundary.
 pub(crate) struct Store {
     database: OpenDatabase,
+    write_uncertain: bool,
 }
 
 enum Mode {
@@ -152,7 +163,10 @@ impl Store {
             })?;
         }
         authorization::install(&mut database.connection, read_only)?;
-        Ok(Self { database })
+        Ok(Self {
+            database,
+            write_uncertain: false,
+        })
     }
 
     pub(crate) fn state(&self) -> Result<DatabaseState, StoreIssue> {
@@ -188,8 +202,8 @@ impl Store {
         Ok(found)
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_game(&mut self, game: &Game) -> Result<(), StoreIssue> {
-        self.require_write()?;
         let key = encode_app(game.app).map_err(|_| StoreIssue::InvalidInput)?;
         let (name, origin) = game
             .known_name
@@ -205,10 +219,12 @@ impl Store {
         {
             return Err(StoreIssue::InvalidInput);
         }
-        self.database.connection.execute(
+        let tx = self.write_transaction()?;
+        tx.execute(
             "INSERT INTO games(app_id, known_name, name_source, alias) VALUES (?1, ?2, ?3, ?4)",
             params![key, name, origin, alias],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -217,6 +233,9 @@ impl Store {
         session: &OriginalSession,
     ) -> Result<HistoryKey, StoreIssue> {
         let tx = self.write_transaction()?;
+        if runtime::has_open(&tx, session.id)? {
+            return Err(StoreIssue::Conflict);
+        }
         let (key, inserted) = Self::append_original_in(&tx, session)?;
         if inserted {
             request::advance_version(&tx)?;
@@ -283,6 +302,9 @@ impl Store {
     }
 
     fn require_write(&self) -> Result<(), StoreIssue> {
+        if self.write_uncertain {
+            return Err(StoreIssue::CommitUncertain);
+        }
         if self.database.connection.is_readonly("main")? {
             return Err(StoreIssue::ReadOnly);
         }
@@ -300,6 +322,17 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn test_connection(&mut self) -> &mut Connection {
         &mut self.database.connection
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_cache_spill(&mut self) -> Result<(), StoreIssue> {
+        use rusqlite::hooks::{AuthContext, Authorization};
+        let db = &mut self.database.connection;
+        db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+        let configured = db.execute_batch("PRAGMA cache_size=5; PRAGMA cache_spill=ON");
+        authorization::install(db, false)?;
+        configured?;
+        Ok(())
     }
 }
 

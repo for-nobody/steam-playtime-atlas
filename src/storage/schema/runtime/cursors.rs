@@ -7,7 +7,7 @@ use rusqlite::{Connection, Error as SqlError, Row, params};
 
 use super::super::database_state;
 
-pub(super) fn restore(db: &Connection) -> Result<CursorState, StoreIssue> {
+pub(in super::super) fn restore(db: &Connection) -> Result<CursorState, StoreIssue> {
     let header = database_state(db)?;
     let checkpoint = read_slots(db, header.cursor_version, header.generation).map_err(|error| {
         match StoreIssue::from(error) {

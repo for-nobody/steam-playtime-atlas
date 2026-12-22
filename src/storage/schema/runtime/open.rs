@@ -71,6 +71,16 @@ impl Store {
 }
 
 impl RuntimeWrite<'_> {
+    pub(super) fn stage_original(mut self, original: &OriginalSession) -> Result<Self, StoreIssue> {
+        if has_open(&self.tx, original.id)? {
+            return Err(StoreIssue::Conflict);
+        }
+        ensure_game(&self.tx, original.app)?;
+        let (_, inserted) = Store::append_original_in(&self.tx, original)?;
+        self.business_changed |= inserted;
+        Ok(self)
+    }
+
     pub(crate) fn stage_open(mut self, next: &OpenSession) -> Result<Self, StoreIssue> {
         check(next)?;
         let archived: bool = self.tx.query_row(
@@ -161,6 +171,14 @@ impl RuntimeWrite<'_> {
         self.business_changed = true;
         Ok(self)
     }
+}
+
+pub(in super::super) fn has_open(db: &Connection, id: [u8; 16]) -> Result<bool, StoreIssue> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM open_sessions WHERE open_id=?1)",
+        [id],
+        |row| row.get(0),
+    )?)
 }
 
 fn check(value: &OpenSession) -> Result<(), StoreIssue> {

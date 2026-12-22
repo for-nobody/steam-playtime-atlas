@@ -81,7 +81,7 @@ fn fresh() -> io::Result<(Vault, Store)> {
 
 fn confirm(store: &mut Store, base: &CursorState, batch: &AcceptedBatch) {
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_checkpoint(base, batch, &[])
         .unwrap()
@@ -244,7 +244,7 @@ fn m3e_02_g01_three_empty_scans_do_not_write() -> io::Result<()> {
         5
     );
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&running())
         .unwrap()
@@ -315,7 +315,7 @@ fn m3e_03_f04_waiting_tail_resumes_after_reopen() -> io::Result<()> {
             .is_some()
     );
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&running())
         .unwrap()
@@ -356,7 +356,7 @@ fn m3e_03_f04_waiting_tail_resumes_after_reopen() -> io::Result<()> {
     let mut finished = running();
     finished.end_candidate = Some(endpoint(21, 0));
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&finished)
         .unwrap()
@@ -425,7 +425,7 @@ fn m3e_04_rotation_requires_recoverable_review_before_advancing() -> io::Result<
     let base = store.restore_cursor().unwrap();
     let first = scan(&root, &base).accept(&base, false).unwrap();
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&running())
         .unwrap()
@@ -469,7 +469,7 @@ fn m3e_04_rotation_requires_recoverable_review_before_advancing() -> io::Result<
     changed.state = OpenState::NeedsReview;
     for supplied in [&[][..], std::slice::from_ref(&review)] {
         let result = store
-            .runtime_write()
+            .test_runtime_write()
             .unwrap()
             .stage_open(&changed)
             .unwrap()
@@ -483,7 +483,7 @@ fn m3e_04_rotation_requires_recoverable_review_before_advancing() -> io::Result<
     review.app = SECOND;
     assert_eq!(
         store
-            .runtime_write()
+            .test_runtime_write()
             .unwrap()
             .stage_checkpoint(&base, &accepted, std::slice::from_ref(&review))
             .err(),
@@ -491,7 +491,7 @@ fn m3e_04_rotation_requires_recoverable_review_before_advancing() -> io::Result<
     );
     review.app = APP;
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&changed)
         .unwrap()
@@ -501,7 +501,7 @@ fn m3e_04_rotation_requires_recoverable_review_before_advancing() -> io::Result<
         .unwrap();
     assert_eq!(
         store
-            .runtime_write()
+            .test_runtime_write()
             .unwrap()
             .stage_checkpoint(&base, &accepted, std::slice::from_ref(&review))
             .err(),
@@ -715,7 +715,7 @@ fn m3e_06_names_keep_identity_provenance_and_aliases_separate() -> io::Result<()
             .all(|entry| entry.source == NameSource::Manifest && entry.text == "XXGame")
     );
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_names(&first)
         .unwrap()
@@ -731,7 +731,7 @@ fn m3e_06_names_keep_identity_provenance_and_aliases_separate() -> io::Result<()
     let initial = store.state().unwrap().data_version;
     let first = libraries.resolve([APP, SECOND], &store.name_inputs([APP, SECOND]).unwrap());
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_names(&first)
         .unwrap()
@@ -749,7 +749,7 @@ fn m3e_06_names_keep_identity_provenance_and_aliases_separate() -> io::Result<()
     let conflict = libraries.resolve([APP], &NameInputs::default());
     assert!(conflict.apps[&APP].conflicting_manifests);
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_names(&conflict)
         .unwrap()
@@ -775,7 +775,7 @@ fn m3e_06_names_keep_identity_provenance_and_aliases_separate() -> io::Result<()
             .all(|entry| entry.source == NameSource::Placeholder)
     );
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_names(&placeholder)
         .unwrap()
@@ -814,7 +814,7 @@ fn m3e_06_names_keep_identity_provenance_and_aliases_separate() -> io::Result<()
         5
     );
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_names(prepared.details.names.as_ref().unwrap())
         .unwrap()
@@ -843,7 +843,7 @@ fn m3e_06_names_keep_identity_provenance_and_aliases_separate() -> io::Result<()
         .insert(unknown, "XXGame cache".into());
     let report = libraries.resolve([unknown], &verified);
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_names(&report)
         .unwrap()
@@ -878,7 +878,7 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
     let (vault, mut store) = fresh()?;
     let initial = running();
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&initial)
         .unwrap()
@@ -886,7 +886,7 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
         .unwrap();
     let same = store.state().unwrap();
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&initial)
         .unwrap()
@@ -907,7 +907,7 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
         Some(0),
     );
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&edited)
         .unwrap()
@@ -916,7 +916,7 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
     edited.last_reliable = Some(endpoint(20, 30));
     edited.end_candidate = Some(endpoint(21, 0));
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_open(&edited)
         .unwrap()
@@ -935,13 +935,21 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
     let mut conflict = running();
     conflict.app = SECOND;
     assert_eq!(
-        store.runtime_write().unwrap().stage_open(&conflict).err(),
+        store
+            .test_runtime_write()
+            .unwrap()
+            .stage_open(&conflict)
+            .err(),
         Some(StoreIssue::Conflict)
     );
     let mut invalid = archived();
     invalid.values.end = None;
     assert_eq!(
-        store.runtime_write().unwrap().stage_archive(&invalid).err(),
+        store
+            .test_runtime_write()
+            .unwrap()
+            .stage_archive(&invalid)
+            .err(),
         Some(StoreIssue::Query)
     );
     assert_eq!(count(store.test_connection(), "sessions"), 0);
@@ -950,7 +958,7 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
     store.test_connection().commit_hook(Some(|| true)).unwrap();
     assert_eq!(
         store
-            .runtime_write()
+            .test_runtime_write()
             .unwrap()
             .stage_archive(&archived())
             .unwrap()
@@ -965,7 +973,7 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
     assert_eq!(count(store.test_connection(), "open_processes"), 2);
     assert_eq!(count(store.test_connection(), "time_points"), 3);
     store
-        .runtime_write()
+        .test_runtime_write()
         .unwrap()
         .stage_archive(&archived())
         .unwrap()
@@ -985,7 +993,11 @@ fn m3e_07_open_state_and_handoff_are_atomic() -> io::Result<()> {
     assert!(originals[0].original == archived());
     assert_eq!(store.state().unwrap().data_version, 4);
     assert_eq!(
-        store.runtime_write().unwrap().stage_open(&edited).err(),
+        store
+            .test_runtime_write()
+            .unwrap()
+            .stage_open(&edited)
+            .err(),
         Some(StoreIssue::Conflict)
     );
     println!(
@@ -1018,7 +1030,7 @@ fn m3e_08_marked_inputs_and_repeated_apps_leave_only_bounded_state() -> io::Resu
         let report = libraries.resolve(std::iter::repeat_n(APP, 12_000), &provided);
         assert_eq!(report.apps.len(), 1);
         store
-            .runtime_write()
+            .test_runtime_write()
             .unwrap()
             .stage_names(&report)
             .unwrap()
@@ -1034,7 +1046,7 @@ fn m3e_08_marked_inputs_and_repeated_apps_leave_only_bounded_state() -> io::Resu
             assert!(!format!("{next:?}").contains(marker));
             confirm(&mut store, &base, &next);
             store
-                .runtime_write()
+                .test_runtime_write()
                 .unwrap()
                 .stage_names(&report)
                 .unwrap()

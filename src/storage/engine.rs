@@ -3,6 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub(super) const KEY_BYTES: usize = 32;
@@ -90,15 +91,60 @@ pub(super) fn open_write(
     verify_schema: impl Fn(&Connection) -> Result<bool, SqlError>,
 ) -> Result<(Connection, EngineInfo), EngineIssue> {
     let key = key.ok_or(EngineIssue::MissingKey)?;
-    // Authenticate a readable database before opening a writable connection.
-    // A pending rollback is returned to the caller for explicit recovery handling.
-    drop(open_read_only(path, Some(key), &verify_schema)?);
+    // A failed read-only open usually rules out all write access. Only the
+    // engine's explicit hot-journal result authorizes the recovery preflight.
+    match open_read_only(path, Some(key), &verify_schema) {
+        Ok((db, _)) => drop(db),
+        Err(EngineIssue::RecoveryRequired) => {
+            authenticate_before_recovery(path, key, &verify_schema)?;
+        }
+        Err(issue) => return Err(issue),
+    }
     let db = open_keyed(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     read_database_pages(&db)?;
     let info = read_engine_info(&db)?;
     check_schema(&db, verify_schema)?;
     configure_write(&db)?;
     Ok((db, info))
+}
+
+fn authenticate_before_recovery(
+    path: &Path,
+    key: &[u8; KEY_BYTES],
+    verify_schema: impl FnOnce(&Connection) -> Result<bool, SqlError>,
+) -> Result<(), EngineIssue> {
+    // Check the protected catalog and key before permitting SQLite to write
+    // rollback pages. This static view is used only to authorize opening the
+    // guarded file with its normal VFS, locks and journal. It is never exposed
+    // as a business or integrity snapshot.
+    let path = path.to_str().ok_or(EngineIssue::RecoveryRequired)?;
+    if !path
+        .as_bytes()
+        .get(1..3)
+        .is_some_and(|prefix| prefix[0] == b':' && matches!(prefix[1], b'\\' | b'/'))
+    {
+        return Err(EngineIssue::RecoveryRequired);
+    }
+    use std::fmt::Write as _;
+    let mut uri = String::from("file:///");
+    for byte in path.bytes() {
+        match byte {
+            b'\\' => uri.push('/'),
+            b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'/' | b':' | b'.' | b'_' | b'-' => {
+                uri.push(char::from(byte));
+            }
+            _ => write!(uri, "%{byte:02X}").expect("write to String"),
+        }
+    }
+    uri.push_str("?immutable=1");
+    let db = open_keyed(
+        Path::new(&uri),
+        key,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    read_database_pages(&db)?;
+    read_engine_info(&db)?;
+    check_schema(&db, verify_schema)
 }
 
 fn check_existing_file(path: &Path) -> Result<(), EngineIssue> {
@@ -118,13 +164,26 @@ fn open_keyed(
     key: &[u8; KEY_BYTES],
     access: OpenFlags,
 ) -> Result<Connection, EngineIssue> {
-    let db = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NOFOLLOW)
-        .map_err(|error| sql_issue(&error, EngineIssue::FileAccess))?;
+    let access = access | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    #[cfg(test)]
+    let opened = TEST_VFS.with(|vfs| match vfs.get() {
+        Some(name) => Connection::open_with_flags_and_vfs(path, access, name),
+        None => Connection::open_with_flags(path, access),
+    });
+    #[cfg(not(test))]
+    let opened = Connection::open_with_flags(path, access);
+    let db = opened.map_err(|error| sql_issue(&error, EngineIssue::FileAccess))?;
     let result = apply_key(&db, key);
     if result != ffi::SQLITE_OK {
         return Err(EngineIssue::KeyRejected);
     }
     Ok(db)
+}
+
+#[cfg(test)]
+thread_local! {
+    #[allow(dead_code, reason = "Used by the isolated recovery target")]
+    pub(super) static TEST_VFS: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 fn apply_key(db: &Connection, key: &[u8; KEY_BYTES]) -> i32 {
@@ -189,6 +248,8 @@ fn check_schema(
 
 fn configure_write(db: &Connection) -> Result<(), EngineIssue> {
     let settings_error = |error: SqlError| sql_issue(&error, EngineIssue::InvalidWriteSettings);
+    db.busy_timeout(Duration::from_secs(2))
+        .map_err(settings_error)?;
     let _: String = db
         .query_row("PRAGMA journal_mode = TRUNCATE", [], |row| row.get(0))
         .map_err(settings_error)?;

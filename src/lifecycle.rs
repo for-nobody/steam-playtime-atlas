@@ -1,4 +1,4 @@
-use crate::{ExecutionError, Mode, Response, dispatch};
+use crate::{ExecutionError, Mode, Response, dispatch_response, execution_response};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,17 +45,67 @@ impl Runtime<'_> {
     }
 }
 
-/// M1 has no production backend. Version and argument errors bypass startup entirely.
+/// Shared lifecycle for injected hosts. Version and argument errors bypass startup.
 pub fn launch(
     args: impl IntoIterator<Item = OsString>,
     prefer_tray: bool,
     runtime: Option<Runtime<'_>>,
 ) -> Response {
-    dispatch(args, prefer_tray, |mode| {
-        if !matches!(mode, Mode::DefaultLaunch | Mode::Once | Mode::Tray) {
-            return Err(ExecutionError::NotImplemented);
-        }
-        let runtime = runtime.ok_or(ExecutionError::NotImplemented)?;
-        runtime.run(mode).map_err(ExecutionError::Failed)
+    launch_with_verify(args, prefer_tray, runtime, || {
+        execution_response(Err(ExecutionError::NotImplemented))
     })
+}
+
+/// Formal entry. Resolve the default user directory only for a valid verify request.
+pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
+    launch_with_verify(args, false, None, || {
+        #[cfg(windows)]
+        {
+            let root = std::env::var_os("LOCALAPPDATA").filter(|path| !path.is_empty());
+            verify_response(root.as_deref().map(Path::new))
+        }
+        #[cfg(not(windows))]
+        execution_response(Err(ExecutionError::NotImplemented))
+    })
+}
+
+fn launch_with_verify(
+    args: impl IntoIterator<Item = OsString>,
+    prefer_tray: bool,
+    runtime: Option<Runtime<'_>>,
+    verify: impl FnOnce() -> Response,
+) -> Response {
+    dispatch_response(args, prefer_tray, |mode| match mode {
+        Mode::Verify => verify(),
+        Mode::DefaultLaunch | Mode::Once | Mode::Tray => execution_response(
+            runtime
+                .ok_or(ExecutionError::NotImplemented)
+                .and_then(|runtime| runtime.run(mode).map_err(ExecutionError::Failed)),
+        ),
+        _ => execution_response(Err(ExecutionError::NotImplemented)),
+    })
+}
+
+#[cfg(windows)]
+fn verify_response(local_app_data: Option<&Path>) -> Response {
+    use crate::storage::schema::verification::{VerifyIssue, verify_read_only};
+
+    let result = local_app_data
+        .ok_or(VerifyIssue::Access)
+        .and_then(verify_read_only);
+    match result {
+        Ok(()) => Response::success("VERIFY_OK\n"),
+        Err(issue) => Response::error(
+            1,
+            match issue {
+                VerifyIssue::NotInitialized => "VERIFY_NOT_INITIALIZED\n",
+                VerifyIssue::Access => "VERIFY_ACCESS_FAILED\n",
+                VerifyIssue::Busy => "VERIFY_BUSY\n",
+                VerifyIssue::RecoveryRequired => "VERIFY_RECOVERY_REQUIRED\n",
+                VerifyIssue::Unsupported => "VERIFY_UNSUPPORTED\n",
+                VerifyIssue::Inconsistent => "VERIFY_INCONSISTENT\n",
+                VerifyIssue::Failed => "VERIFY_FAILED\n",
+            },
+        ),
+    }
 }

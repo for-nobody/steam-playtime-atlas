@@ -79,10 +79,11 @@ fn unimplemented_and_invalid_requests_have_no_side_effects() -> io::Result<()> {
         &["--tray"],
         &["--dashboard"],
         &["--report"],
-        &["--verify"],
     ];
     let invalid: &[&[&str]] = &[
         &["--once", "--tray"],
+        &["--verify", "--once"],
+        &["--verify", "--verify"],
         &["--once", "--once"],
         &["--version", "--bad"],
         &["--report", "extra"],

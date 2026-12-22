@@ -73,7 +73,6 @@ fn dispatch_can_return_without_initializing() -> io::Result<()> {
         ("--test-host", 2),
         ("--dashboard", 3),
         ("--report", 3),
-        ("--verify", 3),
     ] {
         check(
             &fixture,

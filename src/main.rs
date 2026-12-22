@@ -2,10 +2,10 @@
 
 use std::io::{self, Write};
 use std::process::ExitCode;
-use steam_playtime_atlas::lifecycle::launch;
+use steam_playtime_atlas::lifecycle::launch_product;
 
 fn main() -> ExitCode {
-    let response = launch(std::env::args_os().skip(1), false, None);
+    let response = launch_product(std::env::args_os().skip(1));
     if !response.stdout.is_empty()
         && io::stdout()
             .lock()

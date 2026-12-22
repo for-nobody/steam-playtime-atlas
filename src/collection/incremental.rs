@@ -131,6 +131,15 @@ impl PreparedBatch {
         confirmed: &CursorState,
         retain_review: bool,
     ) -> Result<AcceptedBatch, AcceptIssue> {
+        self.accepted_against(confirmed, retain_review)?;
+        Ok(self.candidate)
+    }
+
+    pub(crate) fn accepted_against(
+        &self,
+        confirmed: &CursorState,
+        retain_review: bool,
+    ) -> Result<&AcceptedBatch, AcceptIssue> {
         if &self.base != confirmed {
             return Err(AcceptIssue::StaleBase);
         }
@@ -143,7 +152,7 @@ impl PreparedBatch {
         {
             return Err(AcceptIssue::ReviewRequired);
         }
-        Ok(self.candidate)
+        Ok(&self.candidate)
     }
 }
 
