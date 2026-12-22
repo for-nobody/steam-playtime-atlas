@@ -106,10 +106,19 @@ fn m3d_02_append_only_tables_and_parents_refuse_mutation() -> io::Result<()> {
         let tx = store.test_connection().transaction().unwrap();
         tx.execute("UPDATE runtime_state SET data_version=data_version+1", [])
             .unwrap();
-        assert!(
-            tx.prepare(sql).is_err(),
-            "runtime guard accepted mutation at prepare"
-        );
+        if sql == "DELETE FROM time_points" {
+            // M3E can prune unreferenced runtime points. Foreign keys still
+            // reject removing any point belonging to archived history.
+            constrained(
+                tx.execute(sql, [])
+                    .expect_err("runtime removed a historical point"),
+            );
+        } else {
+            assert!(
+                tx.prepare(sql).is_err(),
+                "runtime guard accepted mutation at prepare"
+            );
+        }
         drop(tx);
         assert!(image(store.test_connection()) == before);
         assert_eq!(store.state().unwrap().data_version, version);

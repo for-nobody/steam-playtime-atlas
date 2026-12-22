@@ -13,6 +13,13 @@ const WINDOW: usize = 512;
 const BOUNDARY_VERSION: u8 = 1;
 const ROLES: [LogRole; 2] = [LogRole::Previous, LogRole::Current];
 
+#[allow(
+    dead_code,
+    reason = "Collection-only test hosts do not link the storage codec"
+)]
+#[path = "incremental/checkpoint.rs"]
+pub(crate) mod checkpoint;
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct Fingerprint {
     version: u8,

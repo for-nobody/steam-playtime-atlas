@@ -1,6 +1,6 @@
 use super::request::{Content, Kind, Request, now_utc};
 use super::{SessionValues, Store, StoreIssue, insert_values, read_values};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 #[path = "actions.rs"]
 mod actions;
@@ -146,7 +146,7 @@ impl Store {
         }
         content.text(edit.reason)?;
         let request = Request::new(edit.request, Kind::Revision, &content)?;
-        let tx = self.history_write()?;
+        let tx = self.write_transaction()?;
         if let Some(data_version) = request.replay(&tx)? {
             let revision = tx.query_row(
                 "SELECT revision_no FROM revisions WHERE request_id=?1",
@@ -214,14 +214,6 @@ impl Store {
             revision,
             data_version,
         })
-    }
-
-    fn history_write(&mut self) -> Result<Transaction<'_>, StoreIssue> {
-        self.require_write()?;
-        Ok(self
-            .database
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
 }
 

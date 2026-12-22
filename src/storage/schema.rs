@@ -5,6 +5,7 @@ use super::domain::{
 };
 use super::engine::EngineIssue;
 use super::keys::KeyIssue;
+use crate::collection::incremental::checkpoint::{FORMAT as CURSOR_FORMAT, RestoreIssue};
 use crate::collection::log_events::AppIdentity;
 use rusqlite::{
     Connection, Error as SqlError, OptionalExtension, Row, Transaction, TransactionBehavior, params,
@@ -19,10 +20,11 @@ mod authorization;
 pub(crate) mod history;
 #[path = "schema/request.rs"]
 mod request;
+#[path = "schema/runtime.rs"]
+pub(crate) mod runtime;
 
 const APPLICATION_ID: i64 = 0x5350_4154; // SPAT
 const SCHEMA_VERSION: i64 = 1;
-const CURSOR_FORMAT: u32 = 1;
 const DDL: &str = include_str!("schema_v1.sql");
 const MAX_HISTORY_PAGE: u16 = 256;
 
@@ -44,6 +46,10 @@ pub(crate) enum StoreIssue {
     UnsupportedCursorFormat,
     SchemaObjects,
     InvalidMetadata,
+    CursorCorrupt,
+    CursorNeedsReview(RestoreIssue),
+    StaleCursor,
+    ReviewRequired,
     InvalidInput,
     ReadOnly,
     InvalidWriteSettings,
@@ -210,7 +216,19 @@ impl Store {
         &mut self,
         session: &OriginalSession,
     ) -> Result<HistoryKey, StoreIssue> {
-        self.require_write()?;
+        let tx = self.write_transaction()?;
+        let (key, inserted) = Self::append_original_in(&tx, session)?;
+        if inserted {
+            request::advance_version(&tx)?;
+        }
+        tx.commit()?;
+        Ok(key)
+    }
+
+    fn append_original_in(
+        tx: &Transaction<'_>,
+        session: &OriginalSession,
+    ) -> Result<(HistoryKey, bool), StoreIssue> {
         let app = encode_app(session.app).map_err(|_| StoreIssue::InvalidInput)?;
         if !valid_utc(session.archived_utc_micros) {
             return Err(StoreIssue::InvalidInput);
@@ -225,10 +243,6 @@ impl Store {
         {
             point.check().map_err(|_| StoreIssue::InvalidInput)?;
         }
-        let tx = self
-            .database
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let duplicates = {
             let mut statement =
                 tx.prepare("SELECT history_seq FROM sessions WHERE session_id=?1 OR dedup_key=?2")?;
@@ -246,12 +260,11 @@ impl Store {
                 if existing.original != *session {
                     return Err(StoreIssue::Conflict);
                 }
-                tx.commit()?;
-                return Ok(existing.key);
+                return Ok((existing.key, false));
             }
             _ => return Err(StoreIssue::Conflict),
         }
-        let value = insert_values(&tx, &session.values)?;
+        let value = insert_values(tx, &session.values)?;
         let sequence = tx.query_row(
             "INSERT INTO sessions(session_id, device_id, app_id, account_id, original_value, dedup_key, archived_utc_micros)
              VALUES (?1, (SELECT device_id FROM runtime_state WHERE singleton=1), ?2, ?3, ?4, ?5, ?6)
@@ -259,9 +272,7 @@ impl Store {
             params![session.id, app, session.account, value, session.dedup_key, session.archived_utc_micros],
             |row| row.get(0),
         )?;
-        request::advance_version(&tx)?;
-        tx.commit()?;
-        Ok(HistoryKey(sequence))
+        Ok((HistoryKey(sequence), true))
     }
 
     pub(crate) fn history_snapshot(&mut self) -> Result<HistorySnapshot<'_>, StoreIssue> {
@@ -276,6 +287,14 @@ impl Store {
             return Err(StoreIssue::ReadOnly);
         }
         Ok(())
+    }
+
+    fn write_transaction(&mut self) -> Result<Transaction<'_>, StoreIssue> {
+        self.require_write()?;
+        Ok(self
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
 
     #[cfg(test)]

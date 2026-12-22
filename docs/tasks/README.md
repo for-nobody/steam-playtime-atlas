@@ -4,7 +4,7 @@
 
 ## M3 实施顺序
 
-**M3A–M3D 已通过并归档，M3E 的前置条件已满足。** M3E–M3I 按依赖顺序领取。任务按仓库快照 `3e2ad24d8940` 编写。先读 [M2G 交接](complete_tasks/M2G_WINDOWS_VM_ACCEPTANCE.md)、[数据库基线](../initial_need/04_DATABASE_DESIGN.md)、[运行约定](../initial_need/02_SYSTEM_ARCHITECTURE.md) 和 [Windows 验收计划](../initial_need/07_ACCEPTANCE_CRITERIA.md)。工作树有新提交时保留变更，核对接口后继续。
+**M3A–M3E 已通过并归档，M3F 的前置条件已满足。** M3F–M3I 按依赖顺序领取。任务按仓库快照 `3e2ad24d8940` 编写。先读 [M2G 交接](complete_tasks/M2G_WINDOWS_VM_ACCEPTANCE.md)、[数据库基线](../initial_need/04_DATABASE_DESIGN.md)、[运行约定](../initial_need/02_SYSTEM_ARCHITECTURE.md) 和 [Windows 验收计划](../initial_need/07_ACCEPTANCE_CRITERIA.md)。工作树有新提交时保留变更，核对接口后继续。
 
 | 卡号 | 任务卡 | 依赖 | 本卡交付 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | M3B | [当前用户密钥与数据库初始化](complete_tasks/M3B_DPAPI_AND_DATABASE_BOOTSTRAP.md) | M3A | DPAPI、权限、首建竞态与半成品保护 | DONE |
 | M3C | [库结构、兼容性与最小留存](complete_tasks/M3C_SCHEMA_AND_DATA_CONTRACTS.md) | M3B | 表、索引、类型往返、版本与拒绝策略 | DONE |
 | M3D | [只追加历史、修正与请求去重](complete_tasks/M3D_APPEND_ONLY_HISTORY.md) | M3C | V0 与修正链、建议、撤销、并发冲突 | DONE |
-| M3E | [游标编码与未闭合状态](M3E_CURSOR_AND_RUNTIME_STATE.md) | M3D | 完整恢复 M2 游标、名称与最小运行状态 | TODO |
+| M3E | [游标编码与未闭合状态](complete_tasks/M3E_CURSOR_AND_RUNTIME_STATE.md) | M3D | 完整恢复 M2 游标、名称与最小运行状态 | DONE |
 | M3F | [单写者与采集批次原子提交](M3F_ATOMIC_COLLECTION_WRITER.md) | M3E | 结果和进度同一事务，跨进程续读 | TODO |
 | M3G | [进程中断、故障恢复与重放](M3G_CRASH_RECOVERY_AND_REPLAY.md) | M3F | 真实进程中断、重开、失败重试和文件保护 | TODO |
 | M3H | [只读核验与正式命令行](M3H_READ_ONLY_VERIFY.md) | M3G | 正式启用 `--verify`，无修复、无建库 | TODO |
@@ -97,11 +97,11 @@ cargo test --locked --offline --all-targets
 
 ## 可直接交给 Codex 的指令
 
-> 读取 `docs/tasks/README.md`，执行 M3E。核对依赖及工作树，按任务卡实施并运行验证矩阵，在原卡回填实际结果、变更和遗留问题，同步索引。满足归档条件时移动原卡并检查链接。遇到阻塞时继续本卡可独立完成的工作，记录未测项和复现步骤。完成本卡后停止，不提前执行下一卡，不提交或推送。
+> 读取 `docs/tasks/README.md`，执行 M3F。核对依赖及工作树，按任务卡实施并运行验证矩阵，在原卡回填实际结果、变更和遗留问题，同步索引。满足归档条件时移动原卡并检查链接。遇到阻塞时继续本卡可独立完成的工作，记录未测项和复现步骤。完成本卡后停止，不提前执行下一卡，不提交或推送。
 
 以上用于单卡执行，后续替换卡号。需要连续执行时可改用下面的指令。
 
-> 读取 `docs/tasks/README.md`，按依赖顺序完成 M3E 至 M3I。已通过并归档的卡无需重新领取。每卡完成实现、测试、原卡回填和归档后再进入下一卡。遇到阻塞先做完当前卡的独立工作，记录未测原因和复现步骤，暂停依赖该结果的后续工作。仅用合成测试数据，不提交或推送。
+> 读取 `docs/tasks/README.md`，按依赖顺序完成 M3F 至 M3I。已通过并归档的卡无需重新领取。每卡完成实现、测试、原卡回填和归档后再进入下一卡。遇到阻塞先做完当前卡的独立工作，记录未测原因和复现步骤，暂停依赖该结果的后续工作。仅用合成测试数据，不提交或推送。
 
 继续某个里程碑时优先恢复未完卡，然后选择第一张依赖已满足的待办卡。已归档卡用于核对结果。需要重开时按本文的归档和重新打开规则处理。
 

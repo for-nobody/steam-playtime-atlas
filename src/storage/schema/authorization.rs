@@ -41,6 +41,10 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
                             | "recovery_suggestions"
                             | "suggestion_decisions"
                             | "app_policy_history"
+                            | "open_sessions"
+                            | "open_processes"
+                            | "source_cursors"
+                            | "pending_reviews"
                     )
             }
             AuthAction::Update {
@@ -50,7 +54,38 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
                 !read_only
                     && matches!(
                         (table_name, column_name),
-                        ("runtime_state", "data_version") | ("games", "alias")
+                        (
+                            "runtime_state",
+                            "data_version" | "cursor_version" | "generation"
+                        ) | ("games", "alias" | "known_name" | "name_source")
+                            | (
+                                "open_sessions",
+                                "state" | "start_point" | "end_candidate" | "last_reliable_point"
+                            )
+                            | (
+                                "source_cursors",
+                                "generation"
+                                    | "volume_id"
+                                    | "file_id"
+                                    | "byte_offset"
+                                    | "next_line"
+                                    | "last_length"
+                                    | "boundary_version"
+                                    | "first_digest"
+                                    | "last_digest"
+                                    | "waiting_first"
+                                    | "waiting_last"
+                                    | "review_until"
+                                    | "review_reason"
+                            )
+                    )
+            }
+            // Historical points are still protected by foreign-key RESTRICT.
+            AuthAction::Delete { table_name } => {
+                !read_only
+                    && matches!(
+                        table_name,
+                        "open_sessions" | "open_processes" | "time_points"
                     )
             }
             AuthAction::Function { function_name } => matches!(

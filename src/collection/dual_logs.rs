@@ -69,6 +69,11 @@ pub struct FileIdentity {
 }
 
 impl FileIdentity {
+    #[allow(dead_code, reason = "Used by the Windows storage cursor codec")]
+    pub(crate) fn from_parts(volume: u64, id: [u8; 16]) -> Self {
+        Self { volume, id }
+    }
+
     pub(crate) fn parts(self) -> (u64, [u8; 16]) {
         (self.volume, self.id)
     }

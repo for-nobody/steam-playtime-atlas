@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::Path;
 
 const MAX_LIBRARIES: usize = 64;
-const MAX_APPS: usize = 4096;
+pub(crate) const MAX_APPS: usize = 4096;
 const MAX_LIBRARY_BYTES: usize = 1024 * 1024;
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;

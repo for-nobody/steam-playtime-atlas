@@ -73,7 +73,7 @@ impl Store {
         content.number(i64::from(suggestion.rule_version));
         content.values(suggestion.candidate)?;
         let evidence = content.digest()?;
-        let tx = self.history_write()?;
+        let tx = self.write_transaction()?;
         let matches = {
             let mut statement = tx.prepare(
                 "SELECT suggestion_id, session_id, evidence_key, candidate_value
@@ -139,7 +139,7 @@ impl Store {
         content.number(edit.expected_revision);
         content.number(edit.action as i64);
         let request = Request::new(edit.request, Kind::SuggestionDecision, &content)?;
-        let tx = self.history_write()?;
+        let tx = self.write_transaction()?;
         if let Some(data_version) = request.replay(&tx)? {
             let result = tx.query_row(
                 "SELECT decision_no, revision_no FROM suggestion_decisions WHERE request_id=?1",
@@ -257,7 +257,7 @@ impl Store {
         content.number(i64::from(edit.excluded));
         content.text(edit.reason)?;
         let request = Request::new(edit.request, Kind::AppPolicy, &content)?;
-        let tx = self.history_write()?;
+        let tx = self.write_transaction()?;
         if let Some(data_version) = request.replay(&tx)? {
             tx.commit()?;
             return Ok(data_version);
@@ -305,7 +305,7 @@ impl Store {
         content.bytes(&key);
         content.text(edit.alias)?;
         let request = Request::new(edit.request, Kind::Alias, &content)?;
-        let tx = self.history_write()?;
+        let tx = self.write_transaction()?;
         if let Some(data_version) = request.replay(&tx)? {
             tx.commit()?;
             return Ok(data_version);
