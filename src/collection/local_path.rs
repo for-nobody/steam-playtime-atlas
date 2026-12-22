@@ -13,6 +13,7 @@ const FILE_TRAVERSE: u32 = 0x0020;
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 const SYNCHRONIZE: u32 = 0x0010_0000;
 const SHARE_READ_WRITE_DELETE: u32 = 0x0007;
+const SHARE_WITHOUT_DELETE: u32 = 0x0003;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -113,6 +114,17 @@ impl LocalDirectory {
     }
 
     pub fn open(path: &Path) -> Result<Self, PathIssue> {
+        Self::walk(path, SHARE_READ_WRITE_DELETE, |_| {})
+    }
+
+    /// Retain every parent without delete sharing while a path-based API uses it.
+    pub(crate) fn pin(path: &Path) -> Result<(Self, Vec<Self>), PathIssue> {
+        let mut ancestors = Vec::new();
+        let directory = Self::walk(path, SHARE_WITHOUT_DELETE, |parent| ancestors.push(parent))?;
+        Ok((directory, ancestors))
+    }
+
+    fn walk(path: &Path, sharing: u32, mut retain: impl FnMut(Self)) -> Result<Self, PathIssue> {
         let parts: Vec<u16> = path.as_os_str().encode_wide().collect();
         let drive = local_drive_root(&parts, |root| {
             // SAFETY: root is a valid NUL-terminated drive root.
@@ -137,12 +149,19 @@ impl LocalDirectory {
             .ok_or(PathIssue::NonLocalDrive)?;
         let file = OpenOptions::new()
             .access_mode(FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
-            .share_mode(SHARE_READ_WRITE_DELETE)
+            .share_mode(sharing)
             .custom_flags(0x0200_0000 | 0x0020_0000) // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
             .open(OsString::from_wide(&volume[..end]))?;
         let mut directory = Self::from_file(file)?;
         for segment in parts[3..].split(separator).filter(|part| !part.is_empty()) {
-            directory = Self::from_file(open_relative(&directory.0, segment, FILE_TRAVERSE)?)?;
+            let child = Self::from_file(open_relative(
+                &directory.0,
+                segment,
+                FILE_TRAVERSE,
+                sharing,
+            )?)?;
+            retain(directory);
+            directory = child;
         }
         Ok(directory)
     }
@@ -168,6 +187,29 @@ impl LocalDirectory {
         self.ordinary_file(name, 0).map(drop)
     }
 
+    pub(crate) fn pin_directory(&self, name: &OsStr) -> Result<Self, PathIssue> {
+        const READ_CONTROL: u32 = 0x0002_0000;
+        Self::from_file(self.open_child_with_sharing(
+            name,
+            FILE_TRAVERSE | READ_CONTROL,
+            SHARE_WITHOUT_DELETE,
+        )?)
+    }
+
+    pub(crate) fn checked_storage_file(&self, name: &OsStr, pin: bool) -> Result<File, PathIssue> {
+        const READ_CONTROL: u32 = 0x0002_0000;
+        let sharing = if pin {
+            SHARE_WITHOUT_DELETE
+        } else {
+            SHARE_READ_WRITE_DELETE
+        };
+        let file = self.open_child_with_sharing(name, FILE_READ_DATA | READ_CONTROL, sharing)?;
+        if !file.metadata()?.is_file() {
+            return Err(PathIssue::NotFile);
+        }
+        Ok(file)
+    }
+
     fn ordinary_file(&self, name: &OsStr, access: u32) -> Result<File, PathIssue> {
         let file = self.open_child(name, access)?;
         if !file.metadata()?.is_file() {
@@ -177,11 +219,20 @@ impl LocalDirectory {
     }
 
     fn open_child(&self, name: &OsStr, access: u32) -> Result<File, PathIssue> {
+        self.open_child_with_sharing(name, access, SHARE_READ_WRITE_DELETE)
+    }
+
+    fn open_child_with_sharing(
+        &self,
+        name: &OsStr,
+        access: u32,
+        sharing: u32,
+    ) -> Result<File, PathIssue> {
         let name: Vec<u16> = name.encode_wide().collect();
         if !safe_name(&name) {
             return Err(PathIssue::InvalidPath);
         }
-        open_relative(&self.0, &name, access)
+        open_relative(&self.0, &name, access, sharing)
     }
 }
 
@@ -208,7 +259,12 @@ struct IoStatusBlock {
     information: usize,
 }
 
-fn open_relative(parent: &File, name: &[u16], access: u32) -> Result<File, PathIssue> {
+fn open_relative(
+    parent: &File,
+    name: &[u16],
+    access: u32,
+    sharing: u32,
+) -> Result<File, PathIssue> {
     let length = size_of_val(name) as u16;
     let name = UnicodeString {
         length,
@@ -238,7 +294,7 @@ fn open_relative(parent: &File, name: &[u16], access: u32) -> Result<File, PathI
             &mut io_status,
             null(),
             0,
-            SHARE_READ_WRITE_DELETE,
+            sharing,
             1,           // FILE_OPEN (never creates)
             0x0020_0020, // FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT
             null(),

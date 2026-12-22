@@ -68,6 +68,12 @@ pub struct FileIdentity {
     id: [u8; 16],
 }
 
+impl FileIdentity {
+    pub(crate) fn parts(self) -> (u64, [u8; 16]) {
+        (self.volume, self.id)
+    }
+}
+
 impl fmt::Debug for FileIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("FileIdentity")

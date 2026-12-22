@@ -1,0 +1,3 @@
+[env]
+# SQLCipher can emit its own native diagnostics to stderr, including paths.
+LIBSQLITE3_FLAGS = { value = "-DSQLCIPHER_OMIT_LOG", force = true }

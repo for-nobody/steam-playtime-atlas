@@ -16,7 +16,9 @@ gameprocess_log.previous.txt
 *.db-journal
 *.db-wal
 *.db-shm
+*.db-mj*
 *.key
+*.key.tmp
 Dashboard.html
 Dashboard.html.tmp
 
