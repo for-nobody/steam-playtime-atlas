@@ -11,6 +11,8 @@ pub(super) use cursors::restore as restore_cursor_in;
 mod games;
 #[path = "runtime/open.rs"]
 mod open;
+#[path = "runtime/recovery.rs"]
+pub(crate) mod recovery;
 pub(super) use open::{has_open, read_all as read_open_in};
 #[path = "runtime/reviews.rs"]
 mod reviews;

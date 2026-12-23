@@ -2,7 +2,7 @@ use super::clock::{UTC_END, utc_in_range};
 use super::sessions::SessionId;
 use crate::collection::log_events::AppIdentity;
 use crate::collection::pipeline::Coverage;
-use crate::storage::domain::{Completeness, Endpoint, MIN_UTC_MICROS, TimeSource};
+use crate::storage::domain::{Completeness, Endpoint, MIN_UTC_MICROS, SessionValues, TimeSource};
 use crate::storage::schema::effective::{AppPresentation, EffectiveRow};
 use crate::storage::schema::runtime::{OpenSession, OpenState};
 use crate::storage::schema::{Store, StoreIssue};
@@ -149,13 +149,17 @@ pub(crate) fn read(
 }
 
 pub(crate) fn project(row: EffectiveRow) -> Record {
-    let time = match row.values.completeness {
+    let time = classify_values(&row.values);
+    Record { row, time }
+}
+
+pub(crate) fn classify_values(values: &SessionValues) -> TimeValue {
+    match values.completeness {
         Completeness::MissingStart => TimeValue::Unknown(Uncertainty::MissingStart),
         Completeness::MissingEnd => TimeValue::Unknown(Uncertainty::MissingEnd),
         Completeness::Conflict => TimeValue::Unknown(Uncertainty::Conflict),
-        Completeness::Complete => classify(row.values.start.as_ref(), row.values.end.as_ref()),
-    };
-    Record { row, time }
+        Completeness::Complete => classify(values.start.as_ref(), values.end.as_ref()),
+    }
 }
 
 fn classify(start: Option<&Endpoint>, end: Option<&Endpoint>) -> TimeValue {
@@ -181,11 +185,8 @@ fn classify(start: Option<&Endpoint>, end: Option<&Endpoint>) -> TimeValue {
     }
 }
 
-fn reliable(point: &Endpoint) -> bool {
-    matches!(
-        point.source,
-        TimeSource::Observed | TimeSource::Recovered | TimeSource::UserConfirmed
-    )
+pub(crate) fn reliable(point: &Endpoint) -> bool {
+    point.reliable()
 }
 
 fn provisional(row: &OpenSession, confirmed_utc: i64, cutoff_utc: i64) -> Option<Span> {

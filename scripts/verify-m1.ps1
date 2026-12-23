@@ -5,7 +5,8 @@ param(
     [switch]$IncludeCollection,
     [switch]$IncludeStorage,
     [ValidateRange(1, 3600)][int]$BuildTimeoutSeconds = 180,
-    [switch]$IncludeTiming
+    [switch]$IncludeTiming,
+    [switch]$IncludeRecovery
 )
 
 # Keep all emitted text independent of native diagnostics, user paths and registry data.
@@ -30,6 +31,11 @@ $m4Targets = [ordered]@{
     timing_clock=10; timing_sessions=10; timing_commit=11; timing_snapshot=10
     timing_union=10; timing_days=10; timing_pipeline=11; timing_reference=11
 }
+$m5Targets = [ordered]@{
+    recovery_rules=10; recovery_process=11; recovery_events=10; recovery_plan=10
+    recovery_store=11; recovery_pipeline=11; recovery_faults=12; recovery_scenarios=6
+}
+if ($IncludeRecovery) { $IncludeTiming = $true }
 if ($IncludeTiming) { $IncludeStorage = $true }
 if ($IncludeStorage) { $IncludeCollection = $true }
 $required = [ordered]@{}
@@ -42,6 +48,9 @@ if ($IncludeStorage) {
 }
 if ($IncludeTiming) {
     foreach ($name in $m4Targets.Keys) { $required[$name] = $m4Targets[$name] }
+}
+if ($IncludeRecovery) {
+    foreach ($name in $m5Targets.Keys) { $required[$name] = $m5Targets[$name] }
 }
 $executed = @{}
 
@@ -92,6 +101,12 @@ function Invoke-Program(
         $start.EnvironmentVariables['TMP'] = Join-Path $workspace 'temp'
         $start.EnvironmentVariables.Remove('ATLAS_TEST_CHILD_CASE')
         $start.EnvironmentVariables.Remove('ATLAS_TEST_VERIFY_PRODUCT')
+        if ($IncludeRecovery) {
+            foreach ($name in 'ATLAS_M5_CASE','ATLAS_M5_PHASE','ATLAS_M5_ROOT','ATLAS_M5_CANDIDATE',
+                'ATLAS_M5_FAULT_TEST','ATLAS_M5_FAULT_PHASE','ATLAS_M5_FAULT_MARKER','ATLAS_TEST_RECOVERY_PROCESS') {
+                $start.EnvironmentVariables.Remove($name)
+            }
+        }
         if ($DeployedProduct) {
             $start.EnvironmentVariables['ATLAS_TEST_VERIFY_PRODUCT'] = $DeployedProduct
             $start.EnvironmentVariables['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -250,6 +265,14 @@ function Test-Target([string]$Key, [int]$Minimum) {
             }
         }
     }
+    if ($IncludeRecovery -and $Key -match '/recovery_') {
+        Assert-Result ($passed -eq $Minimum) 'recovery-test-count'
+        Assert-Result (($test.Out + $test.Err) -cnotmatch 'sample-\d+-m5g') 'recovery-marker-in-output'
+        Assert-Result ($test.Peak -gt 0) 'recovery-peak-unavailable'
+        foreach ($row in [regex]::Matches($test.Out, '(?m)^M5[A-H]-0[1-9] [A-Za-z0-9_.,:+ =/-]+\r?$')) {
+            Write-Host "RECOVERY $Key $($row.Value.Trim())"
+        }
+    }
     Test-Workspace
     $executed[$Key] = $passed
 }
@@ -328,6 +351,30 @@ function Test-TimingG01 {
     Assert-Result (($rows -join [char]10) -ceq ($expected -join [char]10)) 'timing-g01-values'
     foreach ($row in $rows) { Write-Host $row }
     Write-Resource 'm4/g01' $test
+    Test-Workspace
+}
+
+function Test-RecoveryR02 {
+    $key = 'release/recovery_pipeline'
+    Assert-Result ($builds.ContainsKey($key)) 'missing-test-target'
+    $test = Invoke-Program $builds[$key] 'r02_recover_exit_and_reopen --exact --show-output' 120 -Isolated
+    Assert-Result (($test.Out + $test.Err) -cnotmatch 'sample-(?:[a-f0-9]{16}|\d+-m5g)') 'marker-in-output'
+    $totals = [regex]::Matches($test.Out, '(?m)^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; 0 measured; (\d+) filtered out;')
+    Assert-Result ($totals.Count -eq 1) 'recovery-r02-test-summary'
+    $counts = $totals[0].Groups
+    Write-Host "RECOVERY R02 exact exit=$($test.Code) passed=$($counts[1].Value) failed=$($counts[2].Value) ignored=$($counts[3].Value) filtered=$($counts[4].Value)"
+    Assert-Result ($test.Code -eq 0 -and [int]$counts[1].Value -eq 1 -and
+        [int]$counts[2].Value -eq 0 -and [int]$counts[3].Value -eq 0 -and
+        [int]$counts[4].Value -eq ($executed[$key] - 1)) 'recovery-r02-test-count'
+    $expected = @(
+        'M5F-R02 open opens=1 processes=2 archived=0 p_generation=1 p_offset=108 c_generation=2 c_offset=0'
+        'M5F-R02 recovered observations=0 new_archived=1 archived=1 opens=0 suggestions=0 global_s=7260 app_s=7260 day_s=7260 cursor_unchanged=1'
+        'M5F-R02 reopened archived=1 opens=0 replays=3 new_archived=0 global_s=7260 cursor_unchanged=1'
+    )
+    $rows = @([regex]::Matches($test.Out, '(?m)^M5F-R02 [^\r\n]*\r?$') | ForEach-Object { $_.Value.Trim() })
+    Assert-Result (($rows -join [char]10) -ceq ($expected -join [char]10)) 'recovery-r02-values'
+    foreach ($row in $rows) { Write-Host $row }
+    Write-Resource 'm5/r02' $test
     Test-Workspace
 }
 
@@ -443,6 +490,9 @@ try {
         if ($IncludeTiming) {
             foreach ($name in $m4Targets.Keys) { $arguments += " --test $name" }
         }
+        if ($IncludeRecovery) {
+            foreach ($name in $m5Targets.Keys) { $arguments += " --test $name" }
+        }
         Build-Targets 'release' $arguments $true
     }
     Invoke-Check 'build-release' {
@@ -508,11 +558,18 @@ try {
                 foreach ($name in $m4Targets.Keys) { $m4 += [int]$executed["$profile/$name"] }
                 Write-Host "SUMMARY profile=$profile m4Integration=$m4"
             }
+            if ($IncludeRecovery) {
+                $m5 = 0
+                foreach ($name in $m5Targets.Keys) { $m5 += [int]$executed["$profile/$name"] }
+                $unique = $m1 + $m2 + $m3 + $m4 + $m5 + [int]$executed["$profile/steam_playtime_atlas"]
+                Write-Host "SUMMARY profile=$profile m5Integration=$m5 unique=$unique"
+            }
         }
     }
     if ($IncludeCollection) { Invoke-Check 'm2/g01' { Test-G01 } }
     if ($IncludeStorage) { Invoke-Check 'm3/g01' { Test-WriterG01 } }
     if ($IncludeTiming) { Invoke-Check 'm4/g01' { Test-TimingG01 } }
+    if ($IncludeRecovery) { Invoke-Check 'm5/r02' { Test-RecoveryR02 } }
     Invoke-Check 'app/default' { Test-Entry 'default' '' 3 }
     foreach ($mode in 'once','tray','dashboard','report') {
         Invoke-Check "app/$mode" { Test-Entry $mode "--$mode" 3 }

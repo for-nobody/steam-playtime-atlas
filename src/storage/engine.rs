@@ -183,7 +183,7 @@ fn open_keyed(
 #[cfg(test)]
 thread_local! {
     #[allow(dead_code, reason = "Used by the isolated recovery target")]
-    pub(super) static TEST_VFS: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    pub(crate) static TEST_VFS: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 fn apply_key(db: &Connection, key: &[u8; KEY_BYTES]) -> i32 {

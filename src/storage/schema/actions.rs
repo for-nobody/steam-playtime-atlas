@@ -36,6 +36,28 @@ pub(crate) struct DecisionResult {
     pub(crate) data_version: i64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SuggestionStatus {
+    Pending,
+    Rejected,
+    Accepted,
+    Stale,
+}
+
+pub(crate) struct SuggestionEntry {
+    pub(crate) id: SuggestionId,
+    pub(crate) basis_revision: i64,
+    pub(crate) status: SuggestionStatus,
+    pub(crate) candidate: SessionValues,
+    pub(crate) rule_version: u32,
+}
+
+pub(crate) struct SuggestionPage {
+    pub(crate) current_revision: i64,
+    pub(crate) current: SessionValues,
+    pub(crate) entries: Vec<SuggestionEntry>,
+}
+
 pub(crate) struct AppPolicyEdit<'a> {
     pub(crate) request: RequestId,
     pub(crate) app: AppIdentity,
@@ -59,77 +81,165 @@ pub(crate) struct AliasEdit<'a> {
     pub(crate) alias: Option<&'a str>,
 }
 
+pub(crate) fn stage_suggestion(
+    tx: &rusqlite::Transaction<'_>,
+    suggestion: Suggestion<'_>,
+) -> Result<(SuggestionId, bool), StoreIssue> {
+    if suggestion.basis_revision < 0 || suggestion.rule_version == 0 {
+        return Err(StoreIssue::InvalidInput);
+    }
+    let mut content = Content::new(b"suggestion");
+    content.bytes(&suggestion.session);
+    content.number(suggestion.basis_revision);
+    content.number(i64::from(suggestion.rule_version));
+    content.values(suggestion.candidate)?;
+    let evidence = content.digest()?;
+    let matches = {
+        let mut statement = tx.prepare(
+            "SELECT suggestion_id, session_id, evidence_key, candidate_value
+             FROM recovery_suggestions WHERE suggestion_id=?1 OR (session_id=?2 AND evidence_key=?3)",
+        )?;
+        statement
+            .query_map(
+                params![suggestion.id, suggestion.session, evidence],
+                |row| {
+                    Ok((
+                        row.get::<_, SuggestionId>(0)?,
+                        row.get::<_, SessionId>(1)?,
+                        row.get::<_, [u8; 32]>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
+            )?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    match matches.as_slice() {
+        [] => {}
+        [(id, session, stored_evidence, candidate)]
+            if *session == suggestion.session
+                && *stored_evidence == evidence
+                && load_values(tx, *candidate)? == *suggestion.candidate =>
+        {
+            return Ok((*id, false));
+        }
+        _ => return Err(StoreIssue::Conflict),
+    }
+    let head = Head::load(tx, suggestion.session)?;
+    head.require_parent(suggestion.basis_revision)?;
+    if load_values(tx, head.value)? == *suggestion.candidate {
+        return Err(StoreIssue::NoChange);
+    }
+    let candidate = insert_values(tx, suggestion.candidate)?;
+    tx.execute(
+        "INSERT INTO recovery_suggestions VALUES (?1,?2,NULLIF(?3,0),?4,?5,?6)",
+        params![
+            suggestion.id,
+            suggestion.session,
+            suggestion.basis_revision,
+            candidate,
+            suggestion.rule_version,
+            evidence
+        ],
+    )?;
+    Ok((suggestion.id, true))
+}
+
 impl Store {
+    pub(crate) fn suggestions_after(
+        &mut self,
+        session: SessionId,
+        after: Option<SuggestionId>,
+        limit: u16,
+    ) -> Result<SuggestionPage, StoreIssue> {
+        if !(1..=256).contains(&limit) {
+            return Err(StoreIssue::InvalidInput);
+        }
+        let tx = self.database.connection.transaction()?;
+        let head = Head::load(&tx, session)?;
+        let current = load_values(&tx, head.value)?;
+        let entries = {
+            let mut query = tx.prepare(
+                "SELECT q.suggestion_id, coalesce(q.basis_revision_no,0), q.candidate_value,
+                        q.rule_version, (SELECT d.action FROM suggestion_decisions d
+                            WHERE d.suggestion_id=q.suggestion_id ORDER BY d.decision_no DESC LIMIT 1)
+                 FROM recovery_suggestions q WHERE q.session_id=?1
+                   AND (?2 IS NULL OR q.suggestion_id>?2)
+                 ORDER BY q.suggestion_id LIMIT ?3",
+            )?;
+            let rows = query.query_map(params![session, after, limit], |row| {
+                Ok((
+                    row.get::<_, SuggestionId>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, u32>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                ))
+            })?;
+            let mut entries = Vec::new();
+            for row in rows {
+                let (id, basis_revision, value, rule_version, decision) = row?;
+                let status = match decision {
+                    Some(1) => SuggestionStatus::Accepted,
+                    Some(2) => SuggestionStatus::Rejected,
+                    Some(_) => return Err(StoreIssue::InvalidMetadata),
+                    None if basis_revision == head.revision => SuggestionStatus::Pending,
+                    None => SuggestionStatus::Stale,
+                };
+                entries.push(SuggestionEntry {
+                    id,
+                    basis_revision,
+                    status,
+                    candidate: load_values(&tx, value)?,
+                    rule_version,
+                });
+            }
+            entries
+        };
+        tx.commit()?;
+        Ok(SuggestionPage {
+            current_revision: head.revision,
+            current,
+            entries,
+        })
+    }
+
     pub(crate) fn add_suggestion(
         &mut self,
         suggestion: Suggestion<'_>,
     ) -> Result<SuggestionId, StoreIssue> {
-        if suggestion.basis_revision < 0 || suggestion.rule_version == 0 {
-            return Err(StoreIssue::InvalidInput);
-        }
-        let mut content = Content::new(b"suggestion");
-        content.bytes(&suggestion.session);
-        content.number(suggestion.basis_revision);
-        content.number(i64::from(suggestion.rule_version));
-        content.values(suggestion.candidate)?;
-        let evidence = content.digest()?;
         let tx = self.write_transaction()?;
-        let matches = {
-            let mut statement = tx.prepare(
-                "SELECT suggestion_id, session_id, evidence_key, candidate_value
-                 FROM recovery_suggestions WHERE suggestion_id=?1 OR (session_id=?2 AND evidence_key=?3)",
-            )?;
-            statement
-                .query_map(
-                    params![suggestion.id, suggestion.session, evidence],
-                    |row| {
-                        Ok((
-                            row.get::<_, SuggestionId>(0)?,
-                            row.get::<_, SessionId>(1)?,
-                            row.get::<_, [u8; 32]>(2)?,
-                            row.get::<_, i64>(3)?,
-                        ))
-                    },
-                )?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        match matches.as_slice() {
-            [] => {}
-            [(id, session, stored_evidence, candidate)]
-                if *session == suggestion.session
-                    && *stored_evidence == evidence
-                    && load_values(&tx, *candidate)? == *suggestion.candidate =>
-            {
-                tx.commit()?;
-                return Ok(*id);
-            }
-            _ => return Err(StoreIssue::Conflict),
+        let (id, inserted) = stage_suggestion(&tx, suggestion)?;
+        if inserted {
+            advance_version(&tx)?;
         }
-        let head = Head::load(&tx, suggestion.session)?;
-        head.require_parent(suggestion.basis_revision)?;
-        if load_values(&tx, head.value)? == *suggestion.candidate {
-            return Err(StoreIssue::NoChange);
-        }
-        let candidate = insert_values(&tx, suggestion.candidate)?;
-        tx.execute(
-            "INSERT INTO recovery_suggestions VALUES (?1,?2,NULLIF(?3,0),?4,?5,?6)",
-            params![
-                suggestion.id,
-                suggestion.session,
-                suggestion.basis_revision,
-                candidate,
-                suggestion.rule_version,
-                evidence
-            ],
-        )?;
-        advance_version(&tx)?;
         tx.commit()?;
-        Ok(suggestion.id)
+        Ok(id)
     }
 
     pub(crate) fn decide_suggestion(
         &mut self,
         edit: DecisionEdit,
+    ) -> Result<DecisionResult, StoreIssue> {
+        self.decide_suggestion_inner(
+            edit,
+            #[cfg(test)]
+            |_| {},
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_decide_suggestion(
+        &mut self,
+        edit: DecisionEdit,
+        gate: impl FnMut(super::RevisionStage),
+    ) -> Result<DecisionResult, StoreIssue> {
+        self.decide_suggestion_inner(edit, gate)
+    }
+
+    fn decide_suggestion_inner(
+        &mut self,
+        edit: DecisionEdit,
+        #[cfg(test)] mut gate: impl FnMut(super::RevisionStage),
     ) -> Result<DecisionResult, StoreIssue> {
         if edit.expected_revision < 0 {
             return Err(StoreIssue::InvalidInput);
@@ -217,7 +327,11 @@ impl Store {
                 modified
             ],
         )?;
+        #[cfg(test)]
+        gate(super::RevisionStage::Receipt);
         tx.commit()?;
+        #[cfg(test)]
+        gate(super::RevisionStage::Committed);
         Ok(DecisionResult {
             decision_number,
             revision,

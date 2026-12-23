@@ -101,6 +101,13 @@ pub(crate) struct Endpoint {
 }
 
 impl Endpoint {
+    pub(crate) fn reliable(&self) -> bool {
+        matches!(
+            self.source,
+            TimeSource::Observed | TimeSource::Recovered | TimeSource::UserConfirmed
+        )
+    }
+
     pub(super) fn from_row(row: &Row<'_>, first: usize) -> Result<Option<Self>, SqlError> {
         let Some(precision) = row.get::<_, Option<i64>>(first + 6)? else {
             return Ok(None);

@@ -35,7 +35,8 @@ pub(crate) struct Event<'a> {
     pub(crate) instance: Option<Instance>,
     pub(crate) continuity: Continuity,
     pub(crate) time: Resolved,
-    pub(crate) confirmed_alive: bool,
+    pub(crate) confirmed_alive: Option<Endpoint>,
+    pub(crate) defer_remove: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,6 +195,9 @@ impl Sessions {
         if event.generation == 0
             || observation.source.bytes.is_empty()
             || observation.source.number == 0
+            || (event.defer_remove
+                && (event.confirmed_alive.is_none()
+                    || observation.action != Action::RemoveFromRunningList))
             || event
                 .time
                 .endpoint
@@ -237,6 +241,15 @@ impl Sessions {
             Action::Add { pid } => self.add(group, pid, event, time_conflict, &mut outcome)?,
             Action::StopTracking { pid, .. } => {
                 self.stop(group, pid, event, time_conflict, &mut outcome)
+            }
+            Action::RemoveFromRunningList if event.defer_remove => {
+                let track = self
+                    .active
+                    .get_mut(&group)
+                    .ok_or(PairIssue::InvalidObservation)?;
+                track.value.last_reliable = event.confirmed_alive;
+                track.value.end_candidate = None;
+                track.activity = Activity::Pending;
             }
             Action::RemoveFromRunningList => self.remove(group, event, time_conflict, &mut outcome),
         }
@@ -307,8 +320,8 @@ impl Sessions {
         };
         let created = event.instance.and_then(|instance| instance.created_utc);
         if event.instance.is_some() && track.value.processes.get(&process) == Some(&created) {
-            if event.confirmed_alive {
-                track.value.last_reliable = Some(event.time.endpoint);
+            if let Some(alive) = event.confirmed_alive {
+                track.value.last_reliable = Some(alive);
                 track.activity = Activity::Active;
             }
             outcome.disposition = Disposition::AlreadyTracking;
@@ -334,8 +347,8 @@ impl Sessions {
         track.value.end_candidate = None;
         track.value.processes.insert(process, created);
         track.conflict |= time_conflict;
-        if event.confirmed_alive {
-            track.value.last_reliable = Some(event.time.endpoint);
+        if let Some(alive) = event.confirmed_alive {
+            track.value.last_reliable = Some(alive);
             track.activity = Activity::Active;
         }
         track.value.state = if track.conflict {

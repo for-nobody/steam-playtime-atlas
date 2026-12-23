@@ -5,17 +5,34 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 #[path = "actions.rs"]
 mod actions;
 pub(crate) use super::request::RequestId;
+pub(super) use actions::stage_suggestion;
 #[allow(unused_imports, reason = "Typed entry points for storage callers")]
 pub(crate) use actions::{
     AliasEdit, AppPolicy, AppPolicyEdit, Decision, DecisionEdit, DecisionResult, Suggestion,
+    SuggestionEntry, SuggestionPage, SuggestionStatus,
 };
 
 pub(crate) type SessionId = [u8; 16];
+
+pub(super) fn current_in(
+    db: &Connection,
+    session: SessionId,
+) -> Result<(i64, SessionValues), StoreIssue> {
+    let head = Head::load(db, session)?;
+    Ok((head.revision, load_values(db, head.value)?))
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RevisionResult {
     pub(crate) revision: i64,
     pub(crate) data_version: i64,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RevisionStage {
+    Receipt,
+    Committed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,9 +102,7 @@ impl Store {
         &self,
         session: SessionId,
     ) -> Result<(i64, SessionValues), StoreIssue> {
-        let db = &self.database.connection;
-        let head = Head::load(db, session)?;
-        Ok((head.revision, load_values(db, head.value)?))
+        current_in(&self.database.connection, session)
     }
 
     pub(crate) fn revision(&self, session: SessionId, number: i64) -> Result<Revision, StoreIssue> {
@@ -125,6 +140,27 @@ impl Store {
     pub(crate) fn append_revision(
         &mut self,
         edit: RevisionEdit<'_>,
+    ) -> Result<RevisionResult, StoreIssue> {
+        self.append_revision_inner(
+            edit,
+            #[cfg(test)]
+            |_| {},
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_append_revision(
+        &mut self,
+        edit: RevisionEdit<'_>,
+        gate: impl FnMut(RevisionStage),
+    ) -> Result<RevisionResult, StoreIssue> {
+        self.append_revision_inner(edit, gate)
+    }
+
+    fn append_revision_inner(
+        &mut self,
+        edit: RevisionEdit<'_>,
+        #[cfg(test)] mut gate: impl FnMut(RevisionStage),
     ) -> Result<RevisionResult, StoreIssue> {
         if edit.expected_revision < 0 {
             return Err(StoreIssue::InvalidInput);
@@ -209,7 +245,11 @@ impl Store {
                 modified: now_utc()?,
             },
         )?;
+        #[cfg(test)]
+        gate(RevisionStage::Receipt);
         tx.commit()?;
+        #[cfg(test)]
+        gate(RevisionStage::Committed);
         Ok(RevisionResult {
             revision,
             data_version,

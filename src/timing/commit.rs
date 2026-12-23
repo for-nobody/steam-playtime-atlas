@@ -3,7 +3,7 @@ use super::sessions::{
     Closed, Continuity, Disposition, Event, Group, PairIssue, SessionId, Sessions,
 };
 use crate::collection::dual_logs::ReadStatus;
-use crate::collection::incremental::{ReconciledSource, Sha256};
+use crate::collection::incremental::ReconciledSource;
 use crate::collection::log_events::{
     Action, AppIdentity, LineClassification, LogRole, Observation,
 };
@@ -11,6 +11,8 @@ use crate::collection::pipeline::Coverage;
 use crate::storage::domain::{LocalClock, OriginalSession, Precision, encode_app};
 use crate::storage::schema::history::RequestId;
 use crate::storage::schema::runtime::PendingReview;
+pub(crate) use crate::storage::schema::runtime::recovery::digest;
+use crate::storage::schema::runtime::recovery::source_session_id;
 use crate::storage::schema::runtime::writer::{
     CollectionBase, CollectionCandidate, CollectionChange, CollectionCommit,
 };
@@ -44,7 +46,7 @@ where
     P: RuleProvider,
     F: Fn(&Observation) -> Evidence<'evidence>,
 {
-    fn endpoint(&self, observation: &Observation) -> Result<Resolved, PlanIssue> {
+    pub(crate) fn endpoint(&self, observation: &Observation) -> Result<Resolved, PlanIssue> {
         let local = LocalClock {
             time: observation.time,
             microsecond: 0,
@@ -75,6 +77,9 @@ pub(crate) struct Plan<'base> {
     pub(crate) source: [SourceProgress; 2],
     pub(crate) new_originals: usize,
     pub(crate) review_count: usize,
+    pub(crate) recovered: usize,
+    pub(crate) conflicts: usize,
+    pub(crate) suggestions: usize,
 }
 
 pub(crate) fn prepare<'base, 'evidence>(
@@ -94,19 +99,7 @@ pub(crate) fn prepare<'base, 'evidence>(
     };
     check_cancel(&mut cancelled)?;
     let coverage = candidate.coverage();
-    let source = candidate.sources().each_ref().map(|source| SourceProgress {
-        status: source.batch.status,
-        complete_lines: source.batch.complete_lines,
-        observations: source.batch.observations.len(),
-        undisputed_observations: source.new_observations().count(),
-        other_lines: source
-            .batch
-            .classifications
-            .get(&LineClassification::Other)
-            .copied()
-            .unwrap_or(0),
-        candidate_offset: source.batch.next.offset,
-    });
+    let source = progress(&candidate);
     let device = base.device();
     let previous: BTreeMap<_, _> = base.open().iter().map(|item| (item.id, item)).collect();
     let mut state = Sessions::restore(base.open().iter().cloned()).map_err(PlanIssue::Pair)?;
@@ -152,7 +145,8 @@ pub(crate) fn prepare<'base, 'evidence>(
                 instance: None,
                 continuity: Continuity::Unproven,
                 time: context.endpoint(observation)?,
-                confirmed_alive: false,
+                confirmed_alive: None,
+                defer_remove: false,
             })
             .map_err(PlanIssue::Pair)?;
         if !matches!(
@@ -238,10 +232,29 @@ pub(crate) fn prepare<'base, 'evidence>(
         source,
         new_originals,
         review_count,
+        recovered: 0,
+        conflicts: 0,
+        suggestions: 0,
     })
 }
 
-fn append_reviews<'evidence>(
+pub(crate) fn progress(candidate: &CollectionCandidate<'_>) -> [SourceProgress; 2] {
+    candidate.sources().each_ref().map(|source| SourceProgress {
+        status: source.batch.status,
+        complete_lines: source.batch.complete_lines,
+        observations: source.batch.observations.len(),
+        undisputed_observations: source.new_observations().count(),
+        other_lines: source
+            .batch
+            .classifications
+            .get(&LineClassification::Other)
+            .copied()
+            .unwrap_or(0),
+        candidate_offset: source.batch.next.offset,
+    })
+}
+
+pub(crate) fn append_reviews<'evidence>(
     device: [u8; 16],
     source: &ReconciledSource,
     context: &Context<impl RuleProvider, impl Fn(&Observation) -> Evidence<'evidence>>,
@@ -300,29 +313,16 @@ fn app_key(app: AppIdentity) -> Result<[u8; 9], StoreIssue> {
     encode_app(app).map_err(|_| StoreIssue::InvalidInput)
 }
 
-fn session_id(
+pub(crate) fn session_id(
     device: [u8; 16],
     group: Group,
     generation: u64,
     first: &Observation,
 ) -> Result<SessionId, StoreIssue> {
-    let account: &[u8] = group.account.as_ref().map_or(&[], |id| id.as_slice());
-    let key = digest(
-        b"session",
-        &[
-            &device,
-            &app_key(group.app)?,
-            &[u8::from(group.account.is_some())],
-            account,
-            &generation.to_be_bytes(),
-            &first.source.bytes.start.to_be_bytes(),
-            &first.source.number.to_be_bytes(),
-        ],
-    )?;
-    Ok(key[..16].try_into().expect("16-byte session identity"))
+    source_session_id(device, group.app, group.account, generation, first)
 }
 
-fn original(
+pub(crate) fn original(
     device: [u8; 16],
     closed: Closed,
     archived_utc_micros: i64,
@@ -335,16 +335,4 @@ fn original(
         archived_utc_micros,
         values: closed.values,
     })
-}
-
-pub(crate) fn digest(domain: &[u8], fields: &[&[u8]]) -> Result<[u8; 32], StoreIssue> {
-    let mut bytes = b"PlaytimeAtlas timing v1\0".to_vec();
-    bytes.extend_from_slice(domain);
-    bytes.push(0);
-    for field in fields {
-        bytes.extend_from_slice(field);
-    }
-    Sha256::new()
-        .and_then(|hash| hash.digest(&bytes))
-        .map_err(|_| StoreIssue::DigestUnavailable)
 }

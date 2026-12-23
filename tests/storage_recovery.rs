@@ -10,6 +10,8 @@ mod access;
 mod bootstrap;
 #[path = "../src/collection/mod.rs"]
 pub mod collection;
+#[path = "support/commit_worker.rs"]
+mod commit_worker;
 #[path = "../src/storage/domain.rs"]
 mod domain;
 #[path = "../src/storage/engine.rs"]
@@ -31,6 +33,7 @@ mod writer;
 pub use steam_playtime_atlas::lifecycle;
 
 use collection::log_events::AppIdentity;
+use commit_worker::{ChildRun, park};
 use domain::{Game, NameOrigin};
 use fixtures::{Fixture, Scenario};
 use recovery_vfs::{Fault, Vfs};
@@ -42,109 +45,26 @@ use schema::runtime::writer::{
 };
 use schema::{Store, StoreIssue};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::process::Command;
 use std::time::{Duration, Instant};
 use storage::Fixture as Vault;
 use writer::{APP, CURRENT, SESSION, count, image, offsets, open, original, plan, point, scan};
 
 const PHASE: &str = "ATLAS_RECOVERY_TEST_PHASE";
-const LIMIT: Duration = Duration::from_secs(15);
 const OLD: [u8; 16] = [20; 16];
 const EXTRA: u8 = 25;
 const C_FINAL: u64 = 177 + 54 * EXTRA as u64;
 const JOURNAL: &str = "playtime.db-journal";
 
-struct ChildRun(Child);
-
-impl ChildRun {
-    fn start(vault: &Vault, fixture: &Fixture, phase: &str) -> io::Result<Self> {
-        Ok(Self(
-            Command::new(std::env::current_exe()?)
-                .args(["--exact", "recovery_worker", "--nocapture"])
-                .env(PHASE, phase)
-                .env("LOCALAPPDATA", vault.parent())
-                .current_dir(fixture.sandbox.path("work")?)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?,
-        ))
-    }
-
-    fn barrier(&mut self, expected: &str) -> io::Result<()> {
-        let mut stream = BufReader::new(self.0.stderr.take().unwrap());
-        let (send, receive) = mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            let result = stream.read_line(&mut line).map(|_| line);
-            let _ = send.send(result);
-            let _ = io::copy(&mut stream, &mut io::sink());
-        });
-        assert_eq!(
-            receive
-                .recv_timeout(LIMIT)
-                .expect("child barrier")?
-                .trim_end(),
-            expected
-        );
-        assert!(
-            self.0.try_wait()?.is_none(),
-            "worker already exited at barrier"
-        );
-        Ok(())
-    }
-
-    fn abort(mut self) -> io::Result<()> {
-        self.0.kill()?;
-        assert!(!self.wait()?.success(), "worker did not terminate");
-        Ok(())
-    }
-
-    fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
-        let until = Instant::now() + LIMIT;
-        loop {
-            if let Some(status) = self.0.try_wait()? {
-                return Ok(status);
-            }
-            assert!(Instant::now() < until, "recovery child timeout");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn finish(mut self, expected: &str) -> io::Result<String> {
-        let status = self.wait()?;
-        let mut output = String::new();
-        self.0.stdout.take().unwrap().read_to_string(&mut output)?;
-        let mut err = String::new();
-        if let Some(mut stderr) = self.0.stderr.take() {
-            stderr.read_to_string(&mut err)?;
-        }
-        assert!(
-            status.success() && err.is_empty() && output.contains("1 passed; 0 failed"),
-            "recovery child failed"
-        );
-        let row = output
-            .lines()
-            .find(|line| line.starts_with(expected))
-            .expect("missing child result");
-        assert!(
-            row.bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b" =-_".contains(&byte))
-        );
-        Ok(row.to_owned())
-    }
-}
-
-impl Drop for ChildRun {
-    fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+fn start_worker(vault: &Vault, fixture: &Fixture, phase: &str) -> io::Result<ChildRun> {
+    ChildRun::spawn(
+        &vault.parent(),
+        &fixture.sandbox.path("work")?,
+        "recovery_worker",
+        &[(PHASE, phase)],
+    )
 }
 
 fn directory(parent: &Path) -> PathBuf {
@@ -333,39 +253,15 @@ fn verify_engine(parent: &Path) {
     assert!(keys.query([]).unwrap().next().unwrap().is_none());
 }
 
-fn park(tag: &str) {
-    eprintln!("{tag}");
-    let mut byte = [0];
-    io::stdin()
-        .lock()
-        .read_exact(&mut byte)
-        .expect("test cancellation socket closed");
-    assert_eq!(byte, *b"R");
-}
-
 #[test]
 fn recovery_worker() -> io::Result<()> {
     let Ok(phase) = std::env::var(PHASE) else {
         return Ok(());
     };
     let work = std::env::current_dir()?;
-    let source = work.parent().unwrap();
     let parent =
         PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::InvalidInput)?);
-    let temporary = sandbox::temporary_parent()?;
-    for root in [source, parent.parent().unwrap()] {
-        let owner = root.parent().expect("isolated owner");
-        assert!(root.ends_with("隔离 case") && owner.parent() == Some(temporary.as_path()));
-        assert!(
-            owner
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("atlas-fixture-")
-        );
-    }
-    assert!(work.ends_with("work") && parent.ends_with("LocalAppData"));
-    let source = source.join("Steam Root");
+    let source = commit_worker::checked_worker_roots(&work, &parent)?;
     match phase.as_str() {
         "B0" => {
             let _ = bootstrap::initialize(
@@ -432,14 +328,14 @@ fn recovery_worker() -> io::Result<()> {
 fn interrupted_first_build_keeps_the_published_pair_untouched() -> io::Result<()> {
     let vault = Vault::new()?;
     let fixture = Fixture::new(Scenario::F00)?;
-    let mut child = ChildRun::start(&vault, &fixture, "B0")?;
+    let mut child = start_worker(&vault, &fixture, "B0")?;
     child.barrier("B0")?;
     let root = directory(&vault.parent());
     assert!(root.join("playtime.key").is_file() && !root.join("playtime.key.tmp").exists());
     child.abort()?;
     let original = vault.0.snapshot()?;
     for _ in 0..2 {
-        ChildRun::start(&vault, &fixture, "partial")?.finish("reopen incomplete=true")?;
+        start_worker(&vault, &fixture, "partial")?.finish("reopen incomplete=true")?;
         assert!(vault.0.snapshot()? == original);
     }
     println!("M3G-01 b0_killed=1 independent_reopen=2 incomplete=2 pair_unchanged=true");
@@ -462,7 +358,7 @@ fn genuine_process_termination_recovers_pre_or_post_commit_state() -> io::Result
             let base = store.collection_base().unwrap();
             let proposal = recovery_plan(&source, &base);
             drop(store);
-            let mut child = ChildRun::start(&vault, &fixture, phase)?;
+            let mut child = start_worker(&vault, &fixture, phase)?;
             child.barrier(phase)?;
             child.abort()?;
             let bytes = journal_bytes(&vault.parent())?;
@@ -494,7 +390,7 @@ fn genuine_process_termination_recovers_pre_or_post_commit_state() -> io::Result
                 rejected_hot_key += 1;
             }
             let reopen_start = Instant::now();
-            let summary = ChildRun::start(&vault, &fixture, if committed { "new" } else { "old" })?
+            let summary = start_worker(&vault, &fixture, if committed { "new" } else { "old" })?
                 .finish(if committed {
                     "reopen new "
                 } else {

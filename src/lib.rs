@@ -5,6 +5,12 @@ pub mod lifecycle;
 #[cfg(windows)]
 #[allow(
     dead_code,
+    reason = "Recovery is exercised by internal library and test hosts"
+)]
+mod recovery;
+#[cfg(windows)]
+#[allow(
+    dead_code,
     reason = "The storage connections are used by the M3 test host until the storage CLI is wired"
 )]
 mod storage;

@@ -4,6 +4,8 @@ A lightweight, privacy-first Steam playtime tracker for Windows, built with Rust
 
 **M4 timing engine verified on Windows 11 x64.** The VM passed 231 tests in each of Debug and Release. Independent monitoring recorded zero network events for the application, test hosts and their helper processes. [M4 acceptance and M5 handoff](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
 
+M5 connects verified process and Windows event evidence to the internal timing and recovery engine. The dedicated-VM scenarios and final M5 acceptance are tracked in the task index. [M5 status](docs/tasks/README.md)
+
 **M3 · Encrypted storage verified on Windows 11 x64.** The offline VM passed 148 tests in each of Debug and Release and cross-account DPAPI and recovery checks. The isolated monitoring rerun recorded zero network events for the application, test hosts and their helper processes. [M3 acceptance record and M4 handoff](docs/tasks/complete_tasks/M3I_WINDOWS_VM_ACCEPTANCE.md)
 
 **M2 · Windows collection verified on Windows 11 x64.** Collection runs through the Rust library and a dedicated test host. The executable supports `--version` and read-only `--verify` on Windows. The collection demonstration uses synthetic files and an in-memory receiver. [Project brief](docs/initial_need/00_PROJECT_PROPOSAL.md) · [Task status](docs/tasks/README.md)
@@ -91,6 +93,21 @@ $LASTEXITCODE
 
 The script runs the M1–M3 regressions and eight timing targets in Debug and Release. It checks the three exact G01 cases separately. The timing G01 takes five observations through encrypted persistence and a read-only reopen to one 3,600-second session. K01 checks window clipping, exclusion, persisted revision and undo. The release executable exposes version lookup and read-only verification. Test hosts use the internal synchronization and statistics engine. [M4 acceptance criteria and evidence](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
 
+## Verify recovery on Windows
+
+Reuse the locked M4 toolchain, offline cache, native Perl and independent SQLite executable. Run the automatic suite as a standard user in a disposable Windows 11 x64 VM. Keep the Cargo target directory outside the checkout.
+
+```powershell
+& .\scripts\verify-m5.ps1
+$LASTEXITCODE
+& .\scripts\verify-m5.ps1 -PauseForMonitor
+$LASTEXITCODE
+```
+
+The verifier runs M1–M4 and eight recovery targets in Debug and Release. The three G01 cases and the R02 case run separately. R02 uses synthetic logs and clock values to recover one 7,260-second session without advancing the log cursor. M5 passed all 74 acceptance checks, including the five native VM exercises, the clean offline build and the independently observed run on an isolated network. [VM exercises](docs/tasks/complete_tasks/M5H_WINDOWS_VM_SCENARIOS.md) [Acceptance and M6 handoff](docs/tasks/complete_tasks/M5I_WINDOWS_VM_ACCEPTANCE.md)
+
+The internal engine preserves uncertain endings and requires an explicit decision before a recovery suggestion changes an archived session. The release executable provides version lookup and read-only verification. M6 covers live directory notifications, the tray and instance coordination. M7 and M8 cover reports and editing.
+
 ## Command-line behavior
 
 Pass at most one exact, lowercase option. The table describes the current exit codes and redirected output. Update the matching tests when a mode becomes operational.
@@ -155,6 +172,19 @@ M3C 已通过首版库结构、兼容性和最小留存验收。断网客体通�
 M4 已实现双日志场次配对、加密归档、按生效修订计时和按当地日期分配。每款游戏和全局分别取可靠区间的并集，隐藏短场次仍保留原始记录与计入时长。档案保留端点依据。UTC 可靠但缺少全段当地日期依据的时长仍计入总量，同时单列未分配。正式同步和报告入口留待后续阶段。
 
 沿用上面的离线工具与空目标目录，在 Windows 11 x64 虚拟机内用普通账户断网运行 `& .\scripts\verify-m4.ps1`，检查 `$LASTEXITCODE`。第二轮在无外部路由的隔离网络运行 `& .\scripts\verify-m4.ps1 -PauseForMonitor`，暂停时启动独立观察器，并检查 `$LASTEXITCODE`。脚本在 Debug 和 Release 运行 M1–M3 及八个计时目标，三条 G01 精确回归独立计数。M4 已通过 Windows 11 x64 虚拟机验收。断网续跑、隔离监测和恢复验证均已完成。[M4 验收条件与记录](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
+
+M5 将进程身份、可靠退出时点和 Windows 事件接入内部计时与恢复引擎。已归档场次的迟到证据可以形成建议，经明确确认后才更新生效版本。无法确定的终点保留待核对状态。继续复用 M4 的离线工具、锁定缓存、原生 Perl 和独立 SQLite。专用 Windows 11 x64 客体使用普通账户，构建目录放在仓库之外。
+
+```powershell
+& .\scripts\verify-m5.ps1
+$LASTEXITCODE
+& .\scripts\verify-m5.ps1 -PauseForMonitor
+$LASTEXITCODE
+```
+
+脚本在 Debug 和 Release 执行 M1–M4 与八个恢复目标。三条 G01 和一条 R02 精确回归独立计数。R02 用合成双日志和固定时钟验证零新增观察恢复至 7260 秒，且游标保持。M5 共 74 项验收通过，覆盖五组客体现场演练、客体断网冷复建及隔离网络独立监测。[客体演练](docs/tasks/complete_tasks/M5H_WINDOWS_VM_SCENARIOS.md) [综合验收与 M6 交接](docs/tasks/complete_tasks/M5I_WINDOWS_VM_ACCEPTANCE.md)
+
+正式程序提供版本查询与只读核验。M6 接入实际目录通知、托盘和实例协调，M7–M8 实现报告和编辑。
 
 ## Project status and license
 

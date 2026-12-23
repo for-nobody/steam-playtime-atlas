@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const SENTINEL: &[u8] = b"outside the case root\r\n";
+pub(crate) const SENTINEL: &[u8] = b"outside the case root\r\n";
 static NEXT_CASE: AtomicU64 = AtomicU64::new(0);
 
 pub type Snapshot = BTreeMap<PathBuf, Vec<u8>>;
@@ -62,6 +62,19 @@ pub(crate) fn check_directory(path: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn temporary_parent() -> io::Result<PathBuf> {
+    temporary_parent_outside(Path::new(env!("CARGO_MANIFEST_DIR")))
+}
+
+#[allow(
+    dead_code,
+    reason = "Used by the packaged guest driver and its controlled workers"
+)]
+pub(crate) fn packaged_temporary_parent() -> io::Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    temporary_parent_outside(executable.parent().ok_or_else(unsafe_path)?)
+}
+
+fn temporary_parent_outside(excluded: &Path) -> io::Result<PathBuf> {
     let temp = std::env::temp_dir();
     if !temp.is_absolute()
         || temp
@@ -73,10 +86,7 @@ pub(crate) fn temporary_parent() -> io::Result<PathBuf> {
     #[cfg(windows)]
     require_local_disk(&temp)?;
     check_directory(&temp)?;
-    if temp
-        .canonicalize()?
-        .starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize()?)
-    {
+    if temp.canonicalize()?.starts_with(excluded.canonicalize()?) {
         return Err(unsafe_path());
     }
     Ok(temp)

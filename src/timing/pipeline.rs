@@ -11,7 +11,7 @@ use crate::collection::log_events::{AppIdentity, LogRole, Observation};
 use crate::collection::pipeline::{CollectionIssue, Coverage};
 use crate::storage::schema::history::RequestId;
 use crate::storage::schema::runtime::writer::{
-    CollectionCommit, CollectionReceipt, CollectionResolution,
+    CollectionBase, CollectionCandidate, CollectionCommit, CollectionReceipt, CollectionResolution,
 };
 use crate::storage::schema::{Store, StoreIssue};
 use std::collections::BTreeMap;
@@ -47,6 +47,9 @@ pub(crate) struct SyncResult {
     pub(crate) more_batches: bool,
     pub(crate) new_originals: usize,
     pub(crate) reviews: usize,
+    pub(crate) recovered: usize,
+    pub(crate) conflicts: usize,
+    pub(crate) suggestions: usize,
 }
 
 #[derive(Debug)]
@@ -80,11 +83,31 @@ impl From<PlanIssue> for SyncIssue {
 pub(crate) fn sync<'evidence>(
     options: &SyncOptions<'_>,
     context: &Context<impl RuleProvider, impl Fn(&Observation) -> Evidence<'evidence>>,
+    cancelled: impl FnMut() -> bool,
+) -> Result<SyncResult, SyncFailure> {
+    sync_planned(
+        options,
+        |store, base, candidate, request, cancelled| {
+            prepare(store, base, candidate, request, context, cancelled)
+        },
+        cancelled,
+    )
+}
+
+pub(crate) fn sync_planned(
+    options: &SyncOptions<'_>,
+    mut prepare: impl for<'base> FnMut(
+        &mut Store,
+        &'base CollectionBase,
+        CollectionCandidate<'base>,
+        RequestId,
+        &mut dyn FnMut() -> bool,
+    ) -> Result<Plan<'base>, PlanIssue>,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<SyncResult, SyncFailure> {
     let mut result = SyncResult::default();
     for batch_number in 0..options.max_batches.get() {
-        let batch = match sync_batch(options, context, batch_number, &mut cancelled) {
+        let batch = match sync_batch(options, &mut prepare, batch_number, &mut cancelled) {
             Ok(batch) => batch,
             Err(reason) => {
                 return Err(SyncFailure {
@@ -110,6 +133,9 @@ pub(crate) fn sync<'evidence>(
                 result.committed_version = Some(version);
                 result.new_originals += batch.new_originals;
                 result.reviews += batch.reviews;
+                result.recovered += batch.recovered;
+                result.conflicts += batch.conflicts;
+                result.suggestions += batch.suggestions;
             }
             CollectionReceipt::Replay(version) | CollectionReceipt::Unchanged(version) => {
                 result.committed_version = Some(version);
@@ -144,11 +170,20 @@ struct AppliedBatch {
     progressed: bool,
     new_originals: usize,
     reviews: usize,
+    recovered: usize,
+    conflicts: usize,
+    suggestions: usize,
 }
 
-fn sync_batch<'evidence>(
+fn sync_batch(
     options: &SyncOptions<'_>,
-    context: &Context<impl RuleProvider, impl Fn(&Observation) -> Evidence<'evidence>>,
+    prepare: &mut impl for<'base> FnMut(
+        &mut Store,
+        &'base CollectionBase,
+        CollectionCandidate<'base>,
+        RequestId,
+        &mut dyn FnMut() -> bool,
+    ) -> Result<Plan<'base>, PlanIssue>,
     number: u16,
     cancelled: &mut dyn FnMut() -> bool,
 ) -> Result<AppliedBatch, SyncIssue> {
@@ -168,20 +203,16 @@ fn sync_batch<'evidence>(
                 &mut *cancelled,
             )
             .map_err(SyncIssue::Collection)?;
-        let planned = prepare(
-            &mut store,
-            &base,
-            candidate,
-            request,
-            context,
-            &mut *cancelled,
-        );
+        let planned = prepare(&mut store, &base, candidate, request, &mut *cancelled);
         let Plan {
             batch,
             coverage,
             source,
             new_originals,
             review_count,
+            recovered,
+            conflicts,
+            suggestions,
         } = match planned {
             Ok(plan) => plan,
             Err(PlanIssue::Store(StoreIssue::StaleCursor | StoreIssue::StaleBusiness))
@@ -206,6 +237,9 @@ fn sync_batch<'evidence>(
             progressed,
             new_originals,
             reviews: review_count,
+            recovered,
+            conflicts,
+            suggestions,
         });
     }
     unreachable!("retry loop returns on the last attempt")

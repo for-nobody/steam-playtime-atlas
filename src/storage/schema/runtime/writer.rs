@@ -3,6 +3,7 @@ use super::super::{
     Completeness, Confidence, DatabaseState, EndReason, OriginalSession, Store, StoreIssue,
     database_state, encode_app,
 };
+use super::recovery::{LateCommit, source_session_id};
 use super::{OpenProcess, OpenSession, OpenState, PendingReview, RuntimeWrite, cursors, open};
 use crate::collection::app_names::{NameInputs, NameSource};
 use crate::collection::dual_logs::ReadLimits;
@@ -33,6 +34,10 @@ impl CollectionBase {
         &self.cursor
     }
 
+    pub(crate) fn data_version(&self) -> u64 {
+        self.database.data_version
+    }
+
     pub(crate) fn scan(
         &self,
         source: Option<&Path>,
@@ -48,7 +53,11 @@ impl CollectionBase {
         })
     }
 
-    fn check(&self, db: &Connection, current: DatabaseState) -> Result<CursorState, StoreIssue> {
+    pub(super) fn check(
+        &self,
+        db: &Connection,
+        current: DatabaseState,
+    ) -> Result<CursorState, StoreIssue> {
         if current.device_id != self.database.device_id {
             return Err(StoreIssue::Conflict);
         }
@@ -74,6 +83,7 @@ pub(crate) struct ObservationClaim<'candidate> {
     identity: &'candidate Arc<()>,
     index: usize,
     observation: &'candidate Observation,
+    generation: Option<u64>,
 }
 
 impl ObservationClaim<'_> {
@@ -94,6 +104,89 @@ pub(crate) enum CollectionChange {
         previous: OpenSession,
         original: OriginalSession,
     },
+    Split(Box<Split>),
+    Late(Box<LateCommit>),
+    Paired(Box<PairedWrite>),
+}
+
+pub(crate) enum PairedEnd {
+    Open(OpenSession),
+    Archive(OriginalSession),
+}
+
+pub(crate) struct PairedWrite {
+    before: OpenSession,
+    after: PairedEnd,
+    observation: Observation,
+}
+
+impl PairedWrite {
+    pub(crate) fn checked(
+        before: OpenSession,
+        after: PairedEnd,
+        observation: &Observation,
+    ) -> Self {
+        Self {
+            before,
+            after,
+            observation: observation.clone(),
+        }
+    }
+
+    fn matches(&self, observation: &Observation) -> bool {
+        let before = &self.before;
+        if self.observation != *observation || before.app != observation.app {
+            return false;
+        }
+        match &self.after {
+            PairedEnd::Open(next) => {
+                before.id == next.id
+                    && before.app == next.app
+                    && before.account == next.account
+                    && before.start == next.start
+                    && match observation.action {
+                        Action::Add { pid } => {
+                            next.processes.iter().any(|(key, _)| key.pid == pid)
+                                && before
+                                    .processes
+                                    .iter()
+                                    .all(|(key, value)| next.processes.get(key) == Some(value))
+                                && next.processes.len() <= before.processes.len() + 1
+                        }
+                        Action::StopTracking { pid, .. } => {
+                            next.processes
+                                .iter()
+                                .all(|(key, value)| before.processes.get(key) == Some(value))
+                                && before
+                                    .processes
+                                    .keys()
+                                    .all(|key| key.pid == pid || next.processes.contains_key(key))
+                        }
+                        Action::RemoveFromRunningList => {
+                            next.processes == before.processes
+                                && next.end_candidate.is_none()
+                                && next.last_reliable.as_ref().is_some_and(|point| {
+                                    point.reliable() && point.utc_micros.is_some()
+                                })
+                        }
+                    }
+            }
+            PairedEnd::Archive(next) => {
+                observation.action == Action::RemoveFromRunningList
+                    && before.id == next.id
+                    && before.app == next.app
+                    && before.account == next.account
+                    && before.start == next.values.start
+                    && !next.values.excluded
+            }
+        }
+    }
+}
+
+pub(crate) struct Split {
+    pub(crate) previous: OpenSession,
+    pub(crate) original: OriginalSession,
+    pub(crate) next: OpenSession,
 }
 
 impl CollectionChange {
@@ -105,6 +198,9 @@ impl CollectionChange {
             | Self::CloseOnRemove {
                 original: value, ..
             } => value.app,
+            Self::Split(split) => split.next.app,
+            Self::Late(late) => late.owner.app,
+            Self::Paired(pair) => pair.before.app,
         }
     }
 
@@ -116,7 +212,11 @@ impl CollectionChange {
                 &value.values.end,
                 &value.values.last_reliable,
             ],
-            Self::TrackProcesses { .. } | Self::CloseOnRemove { .. } => return false,
+            Self::TrackProcesses { .. }
+            | Self::CloseOnRemove { .. }
+            | Self::Split(_)
+            | Self::Late(_)
+            | Self::Paired(_) => return false,
         };
         endpoints.into_iter().flatten().any(|endpoint| {
             endpoint
@@ -151,6 +251,43 @@ impl CollectionChange {
                     && original.values.reason_confidence == Confidence::Unknown
                     && !original.values.excluded
             }
+            Self::Split(split) => {
+                if claims.len() != 1 {
+                    return false;
+                }
+                let observation = claims[0].observation;
+                let Action::Add { pid } = observation.action else {
+                    return false;
+                };
+                split.previous.id == split.original.id
+                    && split.previous.id != split.next.id
+                    && split.previous.app == split.original.app
+                    && split.previous.app == split.next.app
+                    && split.previous.account == split.original.account
+                    && split.previous.account == split.next.account
+                    && split.previous.start == split.original.values.start
+                    && split.original.values.completeness == Completeness::MissingEnd
+                    && split.original.values.end.is_none()
+                    && !split.original.values.excluded
+                    && split.next.state == OpenState::Tracking
+                    && split.next.end_candidate.is_none()
+                    && split
+                        .next
+                        .start
+                        .as_ref()
+                        .and_then(|point| point.local)
+                        .is_some_and(|local| local.time == observation.time)
+                    && split.next.processes.len() == 1
+                    && split
+                        .next
+                        .processes
+                        .keys()
+                        .any(|process| process.pid == pid)
+            }
+            Self::Late(late) => {
+                claims.len() == 1 && late.observation_matches(claims[0].observation)
+            }
+            Self::Paired(pair) => claims.len() == 1 && pair.matches(claims[0].observation),
             _ => claims
                 .iter()
                 .any(|claim| self.has_anchor(claim.observation)),
@@ -211,6 +348,7 @@ fn check_process_changes(
 
 pub(crate) struct CollectionResults {
     identity: Arc<()>,
+    device: [u8; 16],
     claimed: Vec<bool>,
     changes: Vec<(Vec<usize>, CollectionChange)>,
 }
@@ -241,6 +379,25 @@ impl CollectionResults {
         if !change.claims_are_valid(claims) {
             return Err(StoreIssue::UnhandledObservation);
         }
+        if let CollectionChange::Split(split) = &change {
+            let claim = claims[0];
+            let generation = claim.generation.ok_or(StoreIssue::UnhandledObservation)?;
+            let expected = source_session_id(
+                self.device,
+                split.next.app,
+                split.next.account,
+                generation,
+                claim.observation,
+            )?;
+            if split.next.id != expected {
+                return Err(StoreIssue::UnhandledObservation);
+            }
+        }
+        if let CollectionChange::Late(late) = &change
+            && late.owner.device != self.device
+        {
+            return Err(StoreIssue::UnhandledObservation);
+        }
         for &index in &indices {
             self.claimed[index] = true;
         }
@@ -250,6 +407,10 @@ impl CollectionResults {
 }
 
 impl<'base> CollectionCandidate<'base> {
+    pub(crate) fn base(&self) -> &'base CollectionBase {
+        self.base
+    }
+
     pub(crate) fn coverage(&self) -> Coverage {
         self.prepared.details.coverage
     }
@@ -261,18 +422,24 @@ impl<'base> CollectionCandidate<'base> {
     pub(crate) fn observations(&self) -> impl Iterator<Item = ObservationClaim<'_>> {
         self.sources()
             .iter()
-            .flat_map(ReconciledSource::new_observations)
+            .flat_map(|source| {
+                source
+                    .new_observations()
+                    .map(|observation| (source.generation, observation))
+            })
             .enumerate()
-            .map(|(index, observation)| ObservationClaim {
+            .map(|(index, (generation, observation))| ObservationClaim {
                 identity: &self.identity,
                 index,
                 observation,
+                generation,
             })
     }
 
     pub(crate) fn results(&self) -> CollectionResults {
         CollectionResults {
             identity: Arc::clone(&self.identity),
+            device: self.base.device(),
             claimed: vec![false; self.observations().count()],
             changes: Vec::new(),
         }
@@ -387,6 +554,7 @@ pub(crate) enum CollectionResolution {
 pub(crate) enum CollectionStage {
     Names,
     Change(usize),
+    SplitArchived(usize),
     Checkpoint,
     Receipt,
     Committed,
@@ -514,6 +682,21 @@ impl Store {
                     writer.require_open(previous)?;
                     writer.stage_archive(original)?
                 }
+                CollectionChange::Split(split) => {
+                    writer.require_open(&split.previous)?;
+                    let archived = writer.stage_archive(&split.original)?;
+                    #[cfg(test)]
+                    gate(CollectionStage::SplitArchived(indices[0]))?;
+                    archived.stage_open(&split.next)?
+                }
+                CollectionChange::Late(late) => writer.stage_late(late)?,
+                CollectionChange::Paired(pair) => {
+                    writer.require_open(&pair.before)?;
+                    match &pair.after {
+                        PairedEnd::Open(next) => writer.stage_open(next)?,
+                        PairedEnd::Archive(original) => writer.stage_archive(original)?,
+                    }
+                }
             };
             #[cfg(test)]
             gate(CollectionStage::Change(indices[0]))?;
@@ -559,7 +742,7 @@ impl Store {
     }
 }
 
-fn finish_commit(tx: Transaction<'_>) -> Result<(), StoreIssue> {
+pub(super) fn finish_commit(tx: Transaction<'_>) -> Result<(), StoreIssue> {
     let Err(error) = tx.execute_batch("COMMIT") else {
         return Ok(());
     };
@@ -575,7 +758,7 @@ fn finish_commit(tx: Transaction<'_>) -> Result<(), StoreIssue> {
     }
 }
 
-fn check_cancelled(cancelled: &mut dyn FnMut() -> bool) -> Result<(), StoreIssue> {
+pub(super) fn check_cancelled(cancelled: &mut dyn FnMut() -> bool) -> Result<(), StoreIssue> {
     if cancelled() {
         return Err(StoreIssue::Cancelled);
     }
@@ -589,12 +772,12 @@ fn accept_issue(issue: AcceptIssue) -> StoreIssue {
     }
 }
 
-fn encode_identity(content: &mut Content, app: AppIdentity) -> Result<(), StoreIssue> {
+pub(super) fn encode_identity(content: &mut Content, app: AppIdentity) -> Result<(), StoreIssue> {
     content.bytes(&encode_app(app).map_err(|_| StoreIssue::InvalidInput)?);
     Ok(())
 }
 
-fn checkpoint_content(content: &mut Content, state: &CursorState) {
+pub(super) fn checkpoint_content(content: &mut Content, state: &CursorState) {
     let checkpoint = state.checkpoint();
     content.unsigned(checkpoint.version);
     content.unsigned(checkpoint.generation);
@@ -677,11 +860,45 @@ fn change_content(content: &mut Content, change: &CollectionChange) -> Result<()
             open_content(content, previous)?;
             original_content(content, original)?;
         }
+        CollectionChange::Split(split) => {
+            content.number(5);
+            open_content(content, &split.previous)?;
+            original_content(content, &split.original)?;
+            open_content(content, &split.next)?;
+        }
+        CollectionChange::Late(late) => {
+            content.number(6);
+            content.bytes(&late.owner.session);
+            content.optional(late.owner.account, |content, account| {
+                content.bytes(&account)
+            });
+            content.number(late.basis_revision);
+            content.number(i64::from(late.rule_version));
+            content.values(&late.before)?;
+            content.number(late.proposal.is_some() as i64);
+            if let Some(candidate) = &late.proposal {
+                content.values(candidate)?;
+            }
+        }
+        CollectionChange::Paired(pair) => {
+            content.number(7);
+            open_content(content, &pair.before)?;
+            match &pair.after {
+                PairedEnd::Open(next) => {
+                    content.number(0);
+                    open_content(content, next)?;
+                }
+                PairedEnd::Archive(original) => {
+                    content.number(1);
+                    original_content(content, original)?;
+                }
+            }
+        }
     }
     Ok(())
 }
 
-fn open_content(content: &mut Content, open: &OpenSession) -> Result<(), StoreIssue> {
+pub(super) fn open_content(content: &mut Content, open: &OpenSession) -> Result<(), StoreIssue> {
     content.bytes(&open.id);
     content.optional(open.account, |content, account| content.bytes(&account));
     content.number(open.state as i64);
@@ -697,7 +914,10 @@ fn open_content(content: &mut Content, open: &OpenSession) -> Result<(), StoreIs
     Ok(())
 }
 
-fn original_content(content: &mut Content, original: &OriginalSession) -> Result<(), StoreIssue> {
+pub(super) fn original_content(
+    content: &mut Content,
+    original: &OriginalSession,
+) -> Result<(), StoreIssue> {
     content.bytes(&original.id);
     content.optional(original.account, |content, account| content.bytes(&account));
     content.bytes(&original.dedup_key);

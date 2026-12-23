@@ -103,8 +103,9 @@ impl Sample {
                 account: self.account,
                 instance: self.instance,
                 continuity: self.continuity,
+                confirmed_alive: self.confirmed_alive.then(|| time.endpoint.clone()),
+                defer_remove: false,
                 time,
-                confirmed_alive: self.confirmed_alive,
             })
             .unwrap();
         assert_eq!(outcome.sequence, usize::from(self.ordinal));
