@@ -841,6 +841,190 @@ fn m5f_04_missing_sides_reboots_and_unavailable_evidence() -> io::Result<()> {
 }
 
 #[test]
+fn late_stop_and_remove_keep_one_archive_and_unblock_following_sessions() -> io::Result<()> {
+    let stop_line = stop(21, 0, 81_000_101, FIRST);
+    let remove_line = remove(21, 0, 81_000_101);
+    for split in [false, true] {
+        let input = Inputs::new()?;
+        let process = Processes::default();
+        let events = Events::default();
+        let mut driver = Recovery::new(&process, &events, BOOT, 8).unwrap();
+        start(&mut driver, &input, &process, 20, 0, &[FIRST])?;
+        process.exit(FIRST, utc(11, 0, 0) + 34_858);
+        process.utc.set(utc(11, 5, 0));
+        let retired = run(&mut driver, &input, 3, false);
+        let original = input.stats(&retired);
+        assert_eq!(original.view.archived.len(), 1);
+        assert_eq!(original.global.micros, 3600 * SECOND + 34_858);
+        let version = input.base().data_version();
+        input.logs.sandbox.append(C, stop_line.as_bytes())?;
+        if split {
+            let single = run(&mut driver, &input, 4, false);
+            assert_eq!(
+                single.committed.sources[1].committed_offset,
+                Some(stop_line.len() as u64)
+            );
+            assert_eq!(input.base().data_version(), version);
+            run(&mut driver, &input, 5, false);
+        }
+        input.logs.sandbox.append(C, remove_line.as_bytes())?;
+        let end = run(&mut driver, &input, 6, false);
+        let offset = stop_line.len() + remove_line.len();
+        assert_eq!(
+            end.committed.sources[1].committed_offset,
+            Some(offset as u64)
+        );
+        assert_eq!(
+            (end.committed.new_originals, end.committed.suggestions),
+            (0, 0)
+        );
+        assert_eq!(input.base().data_version(), version);
+        assert_eq!(input.stats(&end).global.micros, original.global.micros);
+        let next = add(21, 1, 81_000_102, LAST)
+            + &stop(21, 2, 81_000_102, LAST)
+            + &remove(21, 2, 81_000_102);
+        input.logs.sandbox.append(C, next.as_bytes())?;
+        let result = run(&mut driver, &input, 7, false);
+        assert_eq!(
+            result.committed.sources[1].committed_offset,
+            Some((offset + next.len()) as u64)
+        );
+        assert_eq!(result.committed.new_originals, 1);
+        let mut reopened = Recovery::new(&process, &events, BOOT, 8).unwrap();
+        let replay = run(&mut reopened, &input, 8, false);
+        let stats = input.stats(&replay);
+        assert_eq!(replay.committed.new_originals, 0);
+        assert_eq!(stats.view.archived.len(), 2);
+        assert_eq!(stats.apps[&APP].micros, original.global.micros);
+        assert_eq!(stats.global.micros, original.global.micros + 60 * SECOND);
+        input.logs.cleanup()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn late_pair_at_batch_limit_retries_without_losing_the_verified_stop() -> io::Result<()> {
+    let input = Inputs::new()?;
+    let process = Processes::default();
+    let events = Events::default();
+    let mut driver = Recovery::new(&process, &events, BOOT, 8).unwrap();
+    start(&mut driver, &input, &process, 20, 0, &[FIRST])?;
+    process.exit(FIRST, utc(11, 0, 0));
+    process.utc.set(utc(11, 30, 0));
+    run(&mut driver, &input, 3, false);
+    let stop_line = stop(21, 0, 81_000_101, FIRST);
+    let mut tail = stop_line.clone() + &remove(21, 0, 81_000_101);
+    for minute in 1..=12 {
+        let app = 81_000_101 + u32::from(minute);
+        tail += &add(21, minute, app, LAST);
+        tail += &stop(21, minute + 1, app, LAST);
+        tail += &remove(21, minute + 1, app);
+    }
+    input.logs.sandbox.append(C, tail.as_bytes())?;
+    let scene = Run {
+        trigger: Trigger::Healthy,
+        tracker_interrupted: false,
+        previous_boot: None,
+        scope: &Scope::default(),
+    };
+    let mut options = input.options(4);
+    options.limits = ReadLimits::new(1024, 1024, 1).unwrap();
+    options.max_batches = NonZeroU16::MIN;
+    let first = driver
+        .sync(&options, &timing_store::context(), &scene, || false)
+        .unwrap();
+    assert!(first.committed.more_batches);
+    assert_eq!(
+        first.committed.sources[1].committed_offset,
+        Some(stop_line.len() as u64)
+    );
+    let checkpoint = input.base();
+    let mut cold = Recovery::new(&process, &events, BOOT, 8).unwrap();
+    let unproven = cold.sync(&input.options(5), &timing_store::context(), &scene, || {
+        false
+    });
+    assert!(matches!(unproven, Err(ref error) if matches!(
+        error.reason, timing::pipeline::SyncIssue::Plan(timing::commit::PlanIssue::PossibleLateEvidence)
+    )));
+    assert_eq!(input.base().cursor(), checkpoint.cursor());
+
+    // Abort after the matching Remove but before its batch can commit.
+    let seen = Cell::new(0);
+    let context = timing_store::context();
+    let evidence = context.time_evidence;
+    let tracked = timing::commit::Context {
+        time_evidence: |event: &collection::log_events::Observation| {
+            seen.set(seen.get() + 1);
+            evidence(event)
+        },
+        rules: context.rules,
+        archive_utc: context.archive_utc,
+    };
+    let cancelled = driver.sync_resident(&input.options(6), &tracked, &scene, || seen.get() > 0);
+    assert!(matches!(cancelled, Err(ref error) if matches!(
+        error.reason, timing::pipeline::SyncIssue::Store(StoreIssue::Cancelled)
+    )));
+    assert_eq!(seen.get(), 1);
+    assert_eq!(input.base().cursor(), checkpoint.cursor());
+    let retry = run(&mut driver, &input, 7, false);
+    assert_eq!(
+        retry.committed.sources[1].committed_offset,
+        Some(tail.len() as u64)
+    );
+    assert_eq!(
+        (retry.committed.new_originals, retry.committed.suggestions),
+        (12, 0)
+    );
+    let stats = input.stats(&retry);
+    assert_eq!(stats.view.archived.len(), 13);
+    assert_eq!(stats.global.micros, (3600 + 12 * 60) * SECOND);
+    input.logs.cleanup()
+}
+
+#[test]
+fn late_remove_requires_an_adjacent_verified_stop() -> io::Result<()> {
+    let pair_end = remove(21, 0, 81_000_101);
+    let stop_line = stop(21, 0, 81_000_101, FIRST);
+    for tail in [
+        pair_end.clone(),
+        stop_line.clone() + &remove(21, 1, 81_000_101),
+        stop_line.clone() + "unrelated\r\n" + &pair_end,
+        stop_line.clone() + &pair_end + &pair_end,
+        stop(21, 0, 81_000_101, LAST) + &pair_end,
+        stop(21, 1, 81_000_101, FIRST) + &remove(21, 1, 81_000_101),
+    ] {
+        let input = Inputs::new()?;
+        let process = Processes::default();
+        let events = Events::default();
+        let mut driver = Recovery::new(&process, &events, BOOT, 8).unwrap();
+        start(&mut driver, &input, &process, 20, 0, &[FIRST])?;
+        process.exit(FIRST, utc(11, 0, 0));
+        process.utc.set(utc(11, 2, 0));
+        run(&mut driver, &input, 3, false);
+        let before = input.base();
+        input.logs.sandbox.append(C, tail.as_bytes())?;
+        let result = driver.sync(
+            &input.options(4),
+            &timing_store::context(),
+            &Run {
+                trigger: Trigger::Healthy,
+                tracker_interrupted: false,
+                previous_boot: None,
+                scope: &Scope::default(),
+            },
+            || false,
+        );
+        assert!(matches!(result, Err(ref error) if matches!(
+            error.reason, timing::pipeline::SyncIssue::Plan(timing::commit::PlanIssue::PossibleLateEvidence)
+        )));
+        assert_eq!(input.base().cursor(), before.cursor());
+        assert_eq!(input.base().data_version(), before.data_version());
+        input.logs.cleanup()?;
+    }
+    Ok(())
+}
+
+#[test]
 fn m5f_05_late_signal_preserves_manual_revision_and_parallel_union() -> io::Result<()> {
     use schema::history::{Decision, DecisionEdit, RevisionChange, RevisionEdit, SuggestionStatus};
     let input = Inputs::new()?;
@@ -881,6 +1065,7 @@ fn m5f_05_late_signal_preserves_manual_revision_and_parallel_union() -> io::Resu
     process.utc.set(utc(12, 15, 1));
     let next = add(22, 5, 81_000_102, LAST)
         + &stop(22, 8, 81_000_101, FIRST)
+        + &remove(22, 8, 81_000_101)
         + &stop(22, 15, 81_000_102, LAST)
         + &remove(22, 15, 81_000_102);
     input.logs.sandbox.append(C, next.as_bytes())?;
@@ -1244,7 +1429,6 @@ fn m5f_08_explicit_root_and_release_cli_are_isolated() -> io::Result<()> {
     for (args, code) in [
         (&[][..], 3),
         (&["--once"], 3),
-        (&["--tray"], 3),
         (&["--dashboard"], 3),
         (&["--report"], 3),
         (&["--version"], 0),

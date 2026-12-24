@@ -11,7 +11,7 @@ use crate::collection::log_events::{AppIdentity, LogRole, Observation};
 use crate::collection::pipeline::{CollectionIssue, Coverage};
 use crate::storage::schema::history::RequestId;
 use crate::storage::schema::runtime::writer::{
-    CollectionBase, CollectionCandidate, CollectionCommit, CollectionReceipt, CollectionResolution,
+    CollectionCandidate, CollectionCommit, CollectionReceipt, CollectionResolution,
 };
 use crate::storage::schema::{Store, StoreIssue};
 use std::collections::BTreeMap;
@@ -87,27 +87,42 @@ pub(crate) fn sync<'evidence>(
 ) -> Result<SyncResult, SyncFailure> {
     sync_planned(
         options,
-        |store, base, candidate, request, cancelled| {
-            prepare(store, base, candidate, request, context, cancelled)
+        &mut (),
+        |store, candidate, request, (), cancelled| {
+            prepare(
+                store,
+                candidate.base(),
+                candidate,
+                request,
+                context,
+                cancelled,
+            )
         },
         cancelled,
     )
 }
 
-pub(crate) fn sync_planned(
+pub(crate) fn sync_planned<T: Copy>(
     options: &SyncOptions<'_>,
+    confirmed: &mut T,
     mut prepare: impl for<'base> FnMut(
         &mut Store,
-        &'base CollectionBase,
         CollectionCandidate<'base>,
         RequestId,
+        &mut T,
         &mut dyn FnMut() -> bool,
     ) -> Result<Plan<'base>, PlanIssue>,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<SyncResult, SyncFailure> {
     let mut result = SyncResult::default();
     for batch_number in 0..options.max_batches.get() {
-        let batch = match sync_batch(options, &mut prepare, batch_number, &mut cancelled) {
+        let batch = match sync_batch(
+            options,
+            confirmed,
+            &mut prepare,
+            batch_number,
+            &mut cancelled,
+        ) {
             Ok(batch) => batch,
             Err(reason) => {
                 return Err(SyncFailure {
@@ -175,13 +190,14 @@ struct AppliedBatch {
     suggestions: usize,
 }
 
-fn sync_batch(
+fn sync_batch<T: Copy>(
     options: &SyncOptions<'_>,
+    confirmed_state: &mut T,
     prepare: &mut impl for<'base> FnMut(
         &mut Store,
-        &'base CollectionBase,
         CollectionCandidate<'base>,
         RequestId,
+        &mut T,
         &mut dyn FnMut() -> bool,
     ) -> Result<Plan<'base>, PlanIssue>,
     number: u16,
@@ -203,7 +219,9 @@ fn sync_batch(
                 &mut *cancelled,
             )
             .map_err(SyncIssue::Collection)?;
-        let planned = prepare(&mut store, &base, candidate, request, &mut *cancelled);
+        // A retry must start with the evidence from the last committed batch.
+        let mut staged = *confirmed_state;
+        let planned = prepare(&mut store, candidate, request, &mut staged, &mut *cancelled);
         let Plan {
             batch,
             coverage,
@@ -227,6 +245,7 @@ fn sync_batch(
             Err(StoreIssue::StaleCursor | StoreIssue::StaleBusiness) if retry < 2 => continue,
             Err(issue) => return Err(issue.into()),
         };
+        *confirmed_state = staged;
         let confirmed = store.restore_cursor()?;
         let progressed = &confirmed != base.cursor();
         return Ok(AppliedBatch {

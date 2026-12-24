@@ -159,6 +159,7 @@ impl LocalDirectory {
                 segment,
                 FILE_TRAVERSE,
                 sharing,
+                false,
             )?)?;
             retain(directory);
             directory = child;
@@ -176,6 +177,21 @@ impl LocalDirectory {
     pub fn open_directory(&self, name: &OsStr) -> Result<Self, PathIssue> {
         let file = self.open_child(name, FILE_TRAVERSE)?;
         Self::from_file(file)
+    }
+
+    /// Opens a single ordinary child directory for asynchronous notifications.
+    pub fn open_notify_directory(&self, name: &OsStr) -> Result<Self, PathIssue> {
+        let wide: Vec<u16> = name.encode_wide().collect();
+        if !safe_name(&wide) {
+            return Err(PathIssue::InvalidPath);
+        }
+        Self::from_file(open_relative(
+            &self.0,
+            &wide,
+            1,
+            SHARE_READ_WRITE_DELETE,
+            true,
+        )?)
     }
 
     /// Opens an existing ordinary file for reading and permits concurrent writes and rotation.
@@ -232,7 +248,7 @@ impl LocalDirectory {
         if !safe_name(&name) {
             return Err(PathIssue::InvalidPath);
         }
-        open_relative(&self.0, &name, access, sharing)
+        open_relative(&self.0, &name, access, sharing, false)
     }
 }
 
@@ -264,6 +280,7 @@ fn open_relative(
     name: &[u16],
     access: u32,
     sharing: u32,
+    asynchronous: bool,
 ) -> Result<File, PathIssue> {
     let length = size_of_val(name) as u16;
     let name = UnicodeString {
@@ -295,8 +312,12 @@ fn open_relative(
             null(),
             0,
             sharing,
-            1,           // FILE_OPEN (never creates)
-            0x0020_0020, // FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT
+            1, // FILE_OPEN (never creates)
+            if asynchronous {
+                0x0020_0001
+            } else {
+                0x0020_0020
+            },
             null(),
             0,
         )

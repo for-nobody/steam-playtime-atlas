@@ -1,10 +1,12 @@
 # Steam Playtime Atlas
 
-A lightweight, privacy-first Steam playtime tracker for Windows, built with Rust, SQLite and standalone HTML dashboards.
+A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite storage. Standalone HTML reports are planned for M7.
+
+**M6 Windows tray work is archived.** Run `PlaytimeAtlas.exe --tray` to start resident collection. The final host regression passed 371 tests in each of Debug and Release. Of 73 acceptance checks, 64 passed and 9 remain blocked. [Acceptance status](docs/tasks/README.md) · [Windows results and M7 handoff](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md)
+
+**M5 recovery verified on Windows 11 x64.** The VM passed 312 tests in each of Debug and Release. [M5 acceptance and M6 handoff](docs/tasks/complete_tasks/M5I_WINDOWS_VM_ACCEPTANCE.md)
 
 **M4 timing engine verified on Windows 11 x64.** The VM passed 231 tests in each of Debug and Release. Independent monitoring recorded zero network events for the application, test hosts and their helper processes. [M4 acceptance and M5 handoff](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
-
-M5 connects verified process and Windows event evidence to the internal timing and recovery engine. The dedicated-VM scenarios and final M5 acceptance are tracked in the task index. [M5 status](docs/tasks/README.md)
 
 **M3 · Encrypted storage verified on Windows 11 x64.** The offline VM passed 148 tests in each of Debug and Release and cross-account DPAPI and recovery checks. The isolated monitoring rerun recorded zero network events for the application, test hosts and their helper processes. [M3 acceptance record and M4 handoff](docs/tasks/complete_tasks/M3I_WINDOWS_VM_ACCEPTANCE.md)
 
@@ -27,7 +29,7 @@ cargo build --locked --offline --release --bin PlaytimeAtlas
 $LASTEXITCODE
 ```
 
-Release uses the Windows GUI subsystem. Double-clicking the executable exits silently. Pipe or redirect the output to read it from a shell. Debug builds use the console subsystem.
+Release uses the Windows GUI subsystem. Double-clicking enters the tray when the default resident preference is enabled. The preference starts off. Pipe or redirect output to read it from a shell. Debug builds use the console subsystem.
 
 ## Prepare the encrypted storage build
 
@@ -78,7 +80,7 @@ $LASTEXITCODE
 
 The script builds offline, runs the M1 and M2 regressions plus eight storage targets in Debug and Release, checks the in-memory and encrypted-store G01 cases, and runs the current Release executable from a separate directory. Exit code 0 covers these automated checks. For independent monitoring, run again with `-PauseForMonitor` on the isolated network and start the observer during the pause. Cross-account DPAPI, process and network observation, and deployment results are recorded in the task index. [Task status and acceptance records](docs/tasks/README.md)
 
-The library protects each database key with Windows DPAPI for the current user. Moving the database and its key envelope to another user or machine, reinstalling Windows, or losing the envelope can make the history unreadable. The executable currently has no user-facing initialization, sync, tray, report or editing mode.
+The library protects each database key with Windows DPAPI for the current user. Moving the database and its key envelope to another user or machine, reinstalling Windows, or losing the envelope can make the history unreadable.
 
 ## Verify the M4 timing engine offline
 
@@ -91,7 +93,7 @@ $LASTEXITCODE
 $LASTEXITCODE
 ```
 
-The script runs the M1–M3 regressions and eight timing targets in Debug and Release. It checks the three exact G01 cases separately. The timing G01 takes five observations through encrypted persistence and a read-only reopen to one 3,600-second session. K01 checks window clipping, exclusion, persisted revision and undo. The release executable exposes version lookup and read-only verification. Test hosts use the internal synchronization and statistics engine. [M4 acceptance criteria and evidence](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
+The script runs the M1–M3 regressions and eight timing targets in Debug and Release. It checks the three exact G01 cases separately. The timing G01 takes five observations through encrypted persistence and a read-only reopen to one 3,600-second session. K01 checks window clipping, exclusion, persisted revision and undo. The M4 test hosts exercise the synchronization and statistics engine directly. For the current executable, see [Command-line behavior](#command-line-behavior). [M4 acceptance criteria and evidence](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
 
 ## Verify recovery on Windows
 
@@ -106,7 +108,17 @@ $LASTEXITCODE
 
 The verifier runs M1–M4 and eight recovery targets in Debug and Release. The three G01 cases and the R02 case run separately. R02 uses synthetic logs and clock values to recover one 7,260-second session without advancing the log cursor. M5 passed all 74 acceptance checks, including the five native VM exercises, the clean offline build and the independently observed run on an isolated network. [VM exercises](docs/tasks/complete_tasks/M5H_WINDOWS_VM_SCENARIOS.md) [Acceptance and M6 handoff](docs/tasks/complete_tasks/M5I_WINDOWS_VM_ACCEPTANCE.md)
 
-The internal engine preserves uncertain endings and requires an explicit decision before a recovery suggestion changes an archived session. The release executable provides version lookup and read-only verification. M6 covers live directory notifications, the tray and instance coordination. M7 and M8 cover reports and editing.
+The internal engine preserves uncertain endings and requires an explicit decision before a recovery suggestion changes an archived session. M7 and M8 cover reports and editing.
+
+## Run the Windows tray
+
+```powershell
+& .\target\release\PlaytimeAtlas.exe --tray
+```
+
+Open the notification-area menu to sync, pause, resume or exit. Resuming reads the portions of both Steam logs that are still available. Pause applies to the current resident session. Safe exit releases the watcher and process waits and preserves unfinished sessions. A repeat launch confirms the existing tray in the same interactive session. The instance owns writes to the current user's `%LOCALAPPDATA%\SteamPlaytimeAtlas`. First use initializes an empty data root. Normal operation requires no elevation. The two preferences for double-click and Windows sign-in are independent and off by default. Sign-in registration uses the current user's Run key only after an explicit menu action.
+
+The application uses a local named pipe for instance commands. `scripts/verify-m6.ps1` runs the automated suite on an isolated Windows host with offline dependencies. `-PauseForMonitor` adds a checkpoint for an independent observer. VM testing has ended. The remaining gaps cover a non-Windows build, account and session isolation, sign-in and startup policy, menu actions during a busy sync, and resource measurements. [Desktop tests and resource measurements](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md#资源记录表)
 
 ## Command-line behavior
 
@@ -120,11 +132,12 @@ Pass at most one exact, lowercase option. The table describes the current exit c
 | `--verify` when consistency could not be confirmed | 1 | A fixed category on stderr, such as `VERIFY_ACCESS_FAILED`, `VERIFY_BUSY`, `VERIFY_RECOVERY_REQUIRED`, `VERIFY_UNSUPPORTED`, `VERIFY_INCONSISTENT` or `VERIFY_FAILED` |
 | Execution failure | 1 | `EXECUTION_FAILED` on stderr |
 | Unknown, repeated, combined or extra arguments, including an empty string | 2 | `INVALID_ARGUMENT` on stderr |
-| No arguments, `--once`, `--tray`, `--dashboard` or `--report` | 3 | `NOT_IMPLEMENTED` on stderr |
+| `--tray`, or no arguments with the resident preference enabled | 0 | The first instance stays in the tray until safe exit. A later instance exits on confirmation. |
+| No arguments with the resident preference off, `--once`, `--dashboard` or `--report` | 3 | `NOT_IMPLEMENTED` on stderr |
 
 Run `& .\target\release\PlaytimeAtlas.exe --verify | Out-Host` to check the existing database under the current user's `%LOCALAPPDATA%\SteamPlaytimeAtlas`. The check does not initialize or repair the database, read Steam, or generate a report. Exit code 0 confirms consistency of the checked database. Steam log coverage is outside this check.
 
-The planned default launch will sync once and open the offline report. Explicit `--once` will run silently. The remaining modes will provide tray monitoring, local editing and report generation.
+M7 will add the default one-time sync and report flow, silent `--once` and report regeneration. M8 will add local editing.
 
 ## What counts as playtime?
 
@@ -147,7 +160,7 @@ The application will make no Internet or LAN requests. Editing uses a short-live
 
 ## 中文说明
 
-Steam Playtime Atlas 是一款面向 Windows 的本地 Steam 游戏时间记录工具。M1 工程基础和 M2 采集均已通过 Windows 11 x64 虚拟机验收。正式程序支持查询版本号和只读核验现有库，双击会静默退出。M2 的 Rust 库和测试宿主已用合成输入验证目录发现、双日志读取、增量、重放和多库名称解析。
+Steam Playtime Atlas 是一款面向 Windows 的本地 Steam 游戏时间记录工具。M1 工程基础和 M2 采集均已通过 Windows 11 x64 虚拟机验收。M2 的 Rust 库和测试宿主已用合成输入验证目录发现、双日志读取、增量、重放和多库名称解析。
 
 M3 加密存储已通过 Windows 11 x64 虚拟机验收。Debug 和 Release 各通过 148 项，跨账户 DPAPI、进程中断恢复和只读核验通过。隔离观察复测中，正式程序、测试宿主及其辅助进程的网络事件均为 0。[M3 验收与 M4 交接](docs/tasks/complete_tasks/M3I_WINDOWS_VM_ACCEPTANCE.md)
 
@@ -165,11 +178,11 @@ M3C 已通过首版库结构、兼容性和最小留存验收。断网客体通�
 
 断网后用普通测试账户在无个人数据、无既有 Atlas 目录的 Windows 11 x64 虚拟机中运行上面的 `verify-m3.ps1`。首次复建使用全新的 `CARGO_TARGET_DIR`。脚本在 Debug 和 Release 运行 M1、M2 和八个存储目标，复查两种 G01，并在独立目录运行本轮 Release 程序。退出 0 表示自动检查通过。隔离网络复测可加 `-PauseForMonitor`，在暂停时启动独立观察器。跨账户、进程、网络、分发的验收证据见任务索引。[任务进度与验收记录](docs/tasks/README.md)
 
-每个数据库密钥由当前 Windows 用户的 DPAPI 保护。更换账户或电脑、重装 Windows、丢失密钥封装都可能导致历史无法解密。正式程序当前提供版本查询和现有库核验，建库、同步、托盘、报告和编辑尚无可用入口。
+每个数据库密钥由当前 Windows 用户的 DPAPI 保护。更换账户或电脑、重装 Windows、丢失密钥封装都可能导致历史无法解密。
 
 [立项与文档索引](docs/initial_need/00_PROJECT_PROPOSAL.md) · [产品需求](docs/initial_need/01_PRODUCT_REQUIREMENTS.md) · [架构与运行方式](docs/initial_need/02_SYSTEM_ARCHITECTURE.md) · [虚拟机验收计划](docs/initial_need/07_ACCEPTANCE_CRITERIA.md)
 
-M4 已实现双日志场次配对、加密归档、按生效修订计时和按当地日期分配。每款游戏和全局分别取可靠区间的并集，隐藏短场次仍保留原始记录与计入时长。档案保留端点依据。UTC 可靠但缺少全段当地日期依据的时长仍计入总量，同时单列未分配。正式同步和报告入口留待后续阶段。
+M4 已实现双日志场次配对、加密归档、按生效修订计时和按当地日期分配。每款游戏和全局分别取可靠区间的并集，隐藏短场次仍保留原始记录与计入时长。档案保留端点依据。UTC 可靠但缺少全段当地日期依据的时长仍计入总量，同时单列未分配。M6 已接通托盘同步，默认一次同步和报告入口由 M7 接入。
 
 沿用上面的离线工具与空目标目录，在 Windows 11 x64 虚拟机内用普通账户断网运行 `& .\scripts\verify-m4.ps1`，检查 `$LASTEXITCODE`。第二轮在无外部路由的隔离网络运行 `& .\scripts\verify-m4.ps1 -PauseForMonitor`，暂停时启动独立观察器，并检查 `$LASTEXITCODE`。脚本在 Debug 和 Release 运行 M1–M3 及八个计时目标，三条 G01 精确回归独立计数。M4 已通过 Windows 11 x64 虚拟机验收。断网续跑、隔离监测和恢复验证均已完成。[M4 验收条件与记录](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
 
@@ -184,7 +197,11 @@ $LASTEXITCODE
 
 脚本在 Debug 和 Release 执行 M1–M4 与八个恢复目标。三条 G01 和一条 R02 精确回归独立计数。R02 用合成双日志和固定时钟验证零新增观察恢复至 7260 秒，且游标保持。M5 共 74 项验收通过，覆盖五组客体现场演练、客体断网冷复建及隔离网络独立监测。[客体演练](docs/tasks/complete_tasks/M5H_WINDOWS_VM_SCENARIOS.md) [综合验收与 M6 交接](docs/tasks/complete_tasks/M5I_WINDOWS_VM_ACCEPTANCE.md)
 
-正式程序提供版本查询与只读核验。M6 接入实际目录通知、托盘和实例协调，M7–M8 实现报告和编辑。
+**M6 已归档，虚拟机验收结束。** 宿主 Debug 和 Release 各通过 371 项。73 项验收中 64 项通过、9 项阻塞。跨平台编译、账户与会话隔离、登录和外部启动策略、同步繁忙时的菜单操作及部分资源测量仍有证据缺口。
+
+使用 `PlaytimeAtlas.exe --tray` 启动常驻，继续支持版本查询和只读核验。托盘提供立即同步、暂停、继续补读和安全退出。暂停仅持续到本次继续或退出，继续会补读仍保留的两份日志。首次显式启动可在当前用户的专属数据根建立加密库。无参数默认常驻和登录自启是两个独立开关，默认都关闭。单实例用本机命名管道确认，普通采集无需管理员权限。报告和编辑入口由 M7–M8 接入。
+
+准备离线依赖后，可在隔离的 Windows 环境运行 `scripts/verify-m6.ps1`。M7 将接入默认一次同步、`--once` 和 `--report`。当前版本在默认常驻关闭时无参数启动会退出 3。显式指定 `--once`、`--report` 或 `--dashboard` 也会退出 3。[任务状态](docs/tasks/README.md) · [Windows 实测与 M7 交接](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md)
 
 ## Project status and license
 

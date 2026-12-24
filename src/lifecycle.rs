@@ -56,17 +56,38 @@ pub fn launch(
     })
 }
 
-/// Formal entry. Resolve the default user directory only for a valid verify request.
+/// Formal entry. Argument errors and version lookup bypass all user state.
 pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
-    launch_with_verify(args, false, None, || {
+    dispatch_response(args, false, |mode| {
         #[cfg(windows)]
         {
             let root = std::env::var_os("LOCALAPPDATA").filter(|path| !path.is_empty());
-            verify_response(root.as_deref().map(Path::new))
+            let path = root.as_deref().map(Path::new);
+            match mode {
+                Mode::Verify => verify_response(path),
+                Mode::Tray => run_product_tray(path),
+                Mode::DefaultLaunch => match path.map(crate::resident::settings::preference) {
+                    Some(Ok(true)) => run_product_tray(path),
+                    Some(Err(_)) => Response::error(1, "EXECUTION_FAILED\n"),
+                    _ => execution_response(Err(ExecutionError::NotImplemented)),
+                },
+                _ => execution_response(Err(ExecutionError::NotImplemented)),
+            }
         }
         #[cfg(not(windows))]
-        execution_response(Err(ExecutionError::NotImplemented))
+        {
+            let _ = mode;
+            execution_response(Err(ExecutionError::NotImplemented))
+        }
     })
+}
+
+#[cfg(windows)]
+fn run_product_tray(path: Option<&Path>) -> Response {
+    match path.map(crate::resident::launch_tray) {
+        Some(Ok(())) => Response::success(""),
+        _ => Response::error(1, "EXECUTION_FAILED\n"),
+    }
 }
 
 fn launch_with_verify(

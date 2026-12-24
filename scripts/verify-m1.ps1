@@ -6,7 +6,8 @@ param(
     [switch]$IncludeStorage,
     [ValidateRange(1, 3600)][int]$BuildTimeoutSeconds = 180,
     [switch]$IncludeTiming,
-    [switch]$IncludeRecovery
+    [switch]$IncludeRecovery,
+    [switch]$IncludeResident
 )
 
 # Keep all emitted text independent of native diagnostics, user paths and registry data.
@@ -33,8 +34,13 @@ $m4Targets = [ordered]@{
 }
 $m5Targets = [ordered]@{
     recovery_rules=10; recovery_process=11; recovery_events=10; recovery_plan=10
-    recovery_store=11; recovery_pipeline=11; recovery_faults=12; recovery_scenarios=6
+    recovery_store=11; recovery_pipeline=14; recovery_faults=12; recovery_scenarios=6
 }
+$m6Targets = [ordered]@{
+    resident_host=7; resident_instance=9; resident_watcher=5; resident_recovery=5
+    resident_scheduler=5; resident_tray=6; resident_settings=7; resident_product=9
+}
+if ($IncludeResident) { $IncludeRecovery = $true }
 if ($IncludeRecovery) { $IncludeTiming = $true }
 if ($IncludeTiming) { $IncludeStorage = $true }
 if ($IncludeStorage) { $IncludeCollection = $true }
@@ -51,6 +57,9 @@ if ($IncludeTiming) {
 }
 if ($IncludeRecovery) {
     foreach ($name in $m5Targets.Keys) { $required[$name] = $m5Targets[$name] }
+}
+if ($IncludeResident) {
+    foreach ($name in $m6Targets.Keys) { $required[$name] = $m6Targets[$name] }
 }
 $executed = @{}
 
@@ -106,6 +115,9 @@ function Invoke-Program(
                 'ATLAS_M5_FAULT_TEST','ATLAS_M5_FAULT_PHASE','ATLAS_M5_FAULT_MARKER','ATLAS_TEST_RECOVERY_PROCESS') {
                 $start.EnvironmentVariables.Remove($name)
             }
+        }
+        foreach ($name in 'ATLAS_M6_INSTANCE_TEST','ATLAS_M6_PRODUCT_TEST') {
+            $start.EnvironmentVariables.Remove($name)
         }
         if ($DeployedProduct) {
             $start.EnvironmentVariables['ATLAS_TEST_VERIFY_PRODUCT'] = $DeployedProduct
@@ -227,7 +239,8 @@ function Test-Workspace {
 
 function Test-Target([string]$Key, [int]$Minimum) {
     Assert-Result ($builds.ContainsKey($Key)) 'missing-test-target'
-    $test = Invoke-Program $builds[$Key] '--test-threads=4 --show-output' 120 -Isolated
+    $testTimeout = if ($Key.EndsWith('/resident_product')) { 180 } else { 120 }
+    $test = Invoke-Program $builds[$Key] '--test-threads=4 --show-output' $testTimeout -Isolated
     Assert-Result (($test.Out + $test.Err) -cnotmatch 'sample-[a-f0-9]{16}') 'marker-in-output'
     $totals = [regex]::Matches($test.Out, '(?m)^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; \d+ measured; (\d+) filtered out;')
     Assert-Result ($totals.Count -eq 1) "test-summary-exit-$($test.Code)"
@@ -237,6 +250,10 @@ function Test-Target([string]$Key, [int]$Minimum) {
     $ignored = [int]$counts[3].Value
     $filtered = [int]$counts[4].Value
     Write-Host "TEST $Key exit=$($test.Code) passed=$passed failed=$failed ignored=$ignored filtered=$filtered"
+    $executed[$Key] = $passed + $failed
+    foreach ($failure in [regex]::Matches($test.Out, '(?m)^test ([A-Za-z_][A-Za-z0-9_:]*) \.\.\. FAILED\r?$')) {
+        Write-Host "TEST-FAILURE $Key name=$($failure.Groups[1].Value)"
+    }
     Assert-Result ($test.Code -eq 0 -and !$failed -and !$ignored -and !$filtered -and
         $passed -ge $Minimum) 'test-result'
     if ($Key.EndsWith('/fixtures')) {
@@ -273,8 +290,14 @@ function Test-Target([string]$Key, [int]$Minimum) {
             Write-Host "RECOVERY $Key $($row.Value.Trim())"
         }
     }
+    if ($IncludeResident -and $Key -match '/resident_') {
+        Assert-Result ($passed -eq $Minimum) 'resident-test-count'
+        Assert-Result ($test.Peak -gt 0) 'resident-peak-unavailable'
+        foreach ($row in [regex]::Matches($test.Out, '(?m)^M6H PROCESS idle_s=\d+ archived=1 new_observations=0 cursor_unchanged=1 reference_exit=1\r?$')) {
+            Write-Host "RESIDENT $Key $($row.Value.Trim())"
+        }
+    }
     Test-Workspace
-    $executed[$Key] = $passed
 }
 
 function Test-G01 {
@@ -375,6 +398,33 @@ function Test-RecoveryR02 {
     Assert-Result (($rows -join [char]10) -ceq ($expected -join [char]10)) 'recovery-r02-values'
     foreach ($row in $rows) { Write-Host $row }
     Write-Resource 'm5/r02' $test
+    Test-Workspace
+}
+
+function Test-ResidentL01 {
+    $key = 'release/resident_product'
+    Assert-Result ($builds.ContainsKey($Key)) 'missing-test-target'
+    $test = Invoke-Program $builds[$key] 'l01_pause_resume_and_reopen --exact --show-output' 120 -Isolated
+    Assert-Result (($test.Out + $test.Err) -cnotmatch 'sample-(?:[a-f0-9]{16}|\d+-m5g)') 'marker-in-output'
+    $totals = [regex]::Matches($test.Out, '(?m)^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; 0 measured; (\d+) filtered out;')
+    Assert-Result ($totals.Count -eq 1) 'resident-l01-test-summary'
+    $counts = $totals[0].Groups
+    Assert-Result ($test.Code -eq 0 -and [int]$counts[1].Value -eq 1 -and
+        [int]$counts[2].Value -eq 0 -and [int]$counts[3].Value -eq 0 -and
+        [int]$counts[4].Value -eq ($executed[$key] - 1)) 'resident-l01-test-count'
+    $expected = @(
+        'L01 initial p=0 c_length=177 c_offset=177 archived=1 open=0 global_s=3600 app_s=3600 day_s=3600'
+        'L01 paused p=0 c_length=279 c_offset=177 archived=1 open=0 global_s=3600 app_s=3600 day_s=3600'
+        'L01 resumed p=0 c_length=279 c_offset=231 archived=1 open=1 global_s=3600 app_s=3600 day_s=3600'
+        'L01 candidate p=0 c_length=297 c_offset=297 archived=1 open=1 global_s=3600 app_s=3600 day_s=3600'
+        'L01 closed p=0 c_length=354 c_offset=354 archived=2 open=0 global_s=5400 app_s=5400 day_s=5400'
+        'L01 reopened p=0 c_length=354 c_offset=354 archived=2 open=0 global_s=5400 app_s=5400 day_s=5400'
+    )
+    $rows = @([regex]::Matches($test.Out, '(?m)^L01 [^\r\n]*\r?$') | ForEach-Object { $_.Value.Trim() })
+    Assert-Result (($rows -join [char]10) -ceq ($expected -join [char]10)) 'resident-l01-values'
+    Write-Host "RESIDENT L01 exact exit=$($test.Code) passed=$($counts[1].Value) failed=$($counts[2].Value) ignored=$($counts[3].Value) filtered=$($counts[4].Value)"
+    foreach ($row in $rows) { Write-Host $row }
+    Write-Resource 'm6/l01' $test
     Test-Workspace
 }
 
@@ -493,6 +543,9 @@ try {
         if ($IncludeRecovery) {
             foreach ($name in $m5Targets.Keys) { $arguments += " --test $name" }
         }
+        if ($IncludeResident) {
+            foreach ($name in $m6Targets.Keys) { $arguments += " --test $name" }
+        }
         Build-Targets 'release' $arguments $true
     }
     Invoke-Check 'build-release' {
@@ -563,6 +616,11 @@ try {
                 foreach ($name in $m5Targets.Keys) { $m5 += [int]$executed["$profile/$name"] }
                 $unique = $m1 + $m2 + $m3 + $m4 + $m5 + [int]$executed["$profile/steam_playtime_atlas"]
                 Write-Host "SUMMARY profile=$profile m5Integration=$m5 unique=$unique"
+                if ($IncludeResident) {
+                    $m6 = 0
+                    foreach ($name in $m6Targets.Keys) { $m6 += [int]$executed["$profile/$name"] }
+                    Write-Host "SUMMARY profile=$profile m6Integration=$m6 unique=$($unique + $m6)"
+                }
             }
         }
     }
@@ -570,8 +628,9 @@ try {
     if ($IncludeStorage) { Invoke-Check 'm3/g01' { Test-WriterG01 } }
     if ($IncludeTiming) { Invoke-Check 'm4/g01' { Test-TimingG01 } }
     if ($IncludeRecovery) { Invoke-Check 'm5/r02' { Test-RecoveryR02 } }
+    if ($IncludeResident) { Invoke-Check 'm6/l01' { Test-ResidentL01 } }
     Invoke-Check 'app/default' { Test-Entry 'default' '' 3 }
-    foreach ($mode in 'once','tray','dashboard','report') {
+    foreach ($mode in 'once','dashboard','report') {
         Invoke-Check "app/$mode" { Test-Entry $mode "--$mode" 3 }
     }
     Invoke-Check 'app/verify-empty' { Test-Entry 'verify-empty' '--verify' 1 '' 'VERIFY_NOT_INITIALIZED' }

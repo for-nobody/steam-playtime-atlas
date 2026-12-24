@@ -638,13 +638,13 @@ fn arguments_and_version_pass_through_without_touching_storage() -> io::Result<(
         &version,
         "",
     );
-    for args in [
-        &[][..],
-        &["--once"],
-        &["--tray"],
-        &["--report"],
-        &["--dashboard"],
-    ] {
+    assert_entry(
+        &run(&vault, &vault.parent(), &[])?,
+        1,
+        "",
+        "EXECUTION_FAILED\n",
+    );
+    for args in [&["--once"][..], &["--report"], &["--dashboard"]] {
         assert_entry(
             &run(&vault, &vault.parent(), args)?,
             3,
@@ -653,6 +653,6 @@ fn arguments_and_version_pass_through_without_touching_storage() -> io::Result<(
         );
     }
     unchanged(&vault, &before)?;
-    println!("M3H-06 invalid=3 version=1 pending=5 unexpected_writes=0");
+    println!("M3H-06 invalid=3 version=1 pending=3 default_protected=1 unexpected_writes=0");
     Ok(())
 }

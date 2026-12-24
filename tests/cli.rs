@@ -35,10 +35,10 @@ impl Drop for EmptyDir {
 }
 
 fn isolated_dirs() -> io::Result<(EmptyDir, EmptyDir)> {
-    let temp = std::env::temp_dir().canonicalize()?;
+    let temp = std::env::temp_dir();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize()?;
     assert!(
-        !temp.starts_with(repo),
+        !temp.canonicalize()?.starts_with(repo),
         "test temp directory must be outside the repository"
     );
     Ok((
@@ -76,6 +76,7 @@ fn unimplemented_and_invalid_requests_have_no_side_effects() -> io::Result<()> {
     let pending: &[&[&str]] = &[
         &[],
         &["--once"],
+        #[cfg(not(windows))]
         &["--tray"],
         &["--dashboard"],
         &["--report"],

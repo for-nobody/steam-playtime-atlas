@@ -8,7 +8,7 @@ use std::path::Path;
 use std::ptr::{NonNull, null_mut};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum AccessIssue {
+pub(crate) enum AccessIssue {
     User,
     DirectoryCreation,
     Permissions,
@@ -17,7 +17,7 @@ pub(super) enum AccessIssue {
     Busy,
 }
 
-struct LocalAllocation(NonNull<c_void>);
+pub(crate) struct LocalAllocation(NonNull<c_void>);
 
 impl LocalAllocation {
     fn new(pointer: *mut c_void) -> Result<Self, AccessIssue> {
@@ -193,11 +193,15 @@ pub(super) fn require_single_link(file: &File) -> Result<(), AccessIssue> {
     Ok(())
 }
 
-fn current_sid() -> Result<String, AccessIssue> {
+pub(crate) fn current_sid() -> Result<String, AccessIssue> {
+    process_sid(unsafe { GetCurrentProcess() })
+}
+
+pub(crate) fn process_sid(process: RawHandle) -> Result<String, AccessIssue> {
     let mut token = null_mut();
     // SAFETY: GetCurrentProcess supplies a pseudo-handle, and OpenProcessToken
     // writes an owned token with query access only.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), 8, &mut token) } == 0 || token.is_null() {
+    if unsafe { OpenProcessToken(process, 8, &mut token) } == 0 || token.is_null() {
         return Err(AccessIssue::User);
     }
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
@@ -233,7 +237,7 @@ fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain([0]).collect()
 }
 
-fn descriptor(sddl: &str) -> Result<LocalAllocation, AccessIssue> {
+pub(crate) fn descriptor(sddl: &str) -> Result<LocalAllocation, AccessIssue> {
     let sddl = wide(OsStr::new(sddl));
     let mut output = null_mut();
     // SAFETY: the source is NUL-terminated and the output pointer is writable.
@@ -251,7 +255,7 @@ fn descriptor(sddl: &str) -> Result<LocalAllocation, AccessIssue> {
     LocalAllocation::new(output)
 }
 
-fn attributes(descriptor: &LocalAllocation) -> SecurityAttributes {
+pub(crate) fn attributes(descriptor: &LocalAllocation) -> SecurityAttributes {
     SecurityAttributes {
         length: size_of::<SecurityAttributes>() as u32,
         security_descriptor: descriptor.0.as_ptr(),
@@ -260,7 +264,7 @@ fn attributes(descriptor: &LocalAllocation) -> SecurityAttributes {
 }
 
 #[repr(C)]
-struct SecurityAttributes {
+pub(crate) struct SecurityAttributes {
     length: u32,
     security_descriptor: *mut c_void,
     inherit_handle: i32,

@@ -175,6 +175,86 @@ impl Store {
         database_state(&self.database.connection)
     }
 
+    pub(crate) fn resident_preferences(&self) -> Result<(bool, bool), StoreIssue> {
+        self.database
+            .connection
+            .query_row(
+                "SELECT prefer_tray,launch_at_login FROM settings WHERE singleton=1",
+                [],
+                |row| Ok((read_bool(row.get(0)?)?, read_bool(row.get(1)?)?)),
+            )
+            .map_err(StoreIssue::from)
+    }
+
+    pub(crate) fn set_resident_preferences(
+        &mut self,
+        expected: (bool, bool),
+        next: (bool, bool),
+    ) -> Result<(), StoreIssue> {
+        let tx = self.write_transaction()?;
+        let before = tx.query_row(
+            "SELECT prefer_tray,launch_at_login FROM settings WHERE singleton=1",
+            [],
+            |row| Ok((read_bool(row.get(0)?)?, read_bool(row.get(1)?)?)),
+        )?;
+        if before != expected {
+            return Err(StoreIssue::StaleBusiness);
+        }
+        if before == next {
+            return Ok(());
+        }
+        let updated = tx.execute(
+            "UPDATE settings SET prefer_tray=?1,launch_at_login=?2 WHERE singleton=1",
+            params![next.0, next.1],
+        )?;
+        let after: (bool, bool) = tx.query_row(
+            "SELECT prefer_tray,launch_at_login FROM settings WHERE singleton=1",
+            [],
+            |row| Ok((read_bool(row.get(0)?)?, read_bool(row.get(1)?)?)),
+        )?;
+        if updated != 1 || after != next {
+            return Err(StoreIssue::InvalidMetadata);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn resident_counts(&self) -> Result<(i64, [usize; 4]), StoreIssue> {
+        // A single statement pins all counts and their version to the same
+        // committed snapshot. The resident host caches it by data version.
+        self.database
+            .connection
+            .query_row(
+                "SELECT data_version,
+                (SELECT count(*) FROM open_sessions),
+                (SELECT count(*) FROM sessions s JOIN session_values v ON v.value_id=coalesce(
+                    (SELECT after_value FROM revisions r WHERE r.session_id=s.session_id
+                     ORDER BY revision_no DESC LIMIT 1), s.original_value)
+                    LEFT JOIN time_points a ON a.point_id=v.start_point
+                    LEFT JOIN time_points b ON b.point_id=v.end_point
+                    WHERE v.completeness<>1 OR a.utc_micros IS NULL OR b.utc_micros IS NULL
+                        OR a.source NOT IN (1,2,4) OR b.source NOT IN (1,2,4)),
+                (SELECT count(*) FROM pending_reviews),
+                (SELECT count(*) FROM recovery_suggestions g
+                    WHERE NOT EXISTS (SELECT 1 FROM suggestion_decisions d
+                        WHERE d.suggestion_id=g.suggestion_id)
+                    AND g.basis_revision_no IS (SELECT max(r.revision_no) FROM revisions r
+                        WHERE r.session_id=g.session_id))
+                FROM runtime_state WHERE singleton=1",
+                [],
+                |row| {
+                    let mut counts = [0; 4];
+                    for (index, count) in counts.iter_mut().enumerate() {
+                        let value = row.get::<_, i64>(index + 1)?;
+                        *count = usize::try_from(value)
+                            .map_err(|_| SqlError::IntegralValueOutOfRange(index + 1, value))?;
+                    }
+                    Ok((row.get(0)?, counts))
+                },
+            )
+            .map_err(StoreIssue::from)
+    }
+
     pub(crate) fn cipher_version(&self) -> &str {
         &self.database.engine.cipher
     }

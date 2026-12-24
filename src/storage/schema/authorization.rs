@@ -58,6 +58,7 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
                             "runtime_state",
                             "data_version" | "cursor_version" | "generation"
                         ) | ("games", "alias" | "known_name" | "name_source")
+                            | ("settings", "prefer_tray" | "launch_at_login")
                             | (
                                 "open_sessions",
                                 "state" | "start_point" | "end_candidate" | "last_reliable_point"
@@ -97,6 +98,7 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
                     | "hex"
                     | "instr"
                     | "length"
+                    | "max"
                     | "nullif"
                     | "typeof"
             ),

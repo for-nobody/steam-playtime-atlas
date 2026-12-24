@@ -9,6 +9,32 @@ pub(crate) struct WindowsRules {
     pub(crate) disable_daylight: bool,
 }
 
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) struct CurrentZone {
+    pub(crate) name: Zone,
+    pub(crate) disable_daylight: bool,
+}
+
+pub(crate) fn current_zone() -> Result<CurrentZone, RuleIssue> {
+    let mut info = DynamicTimeZoneInformation::default();
+    if unsafe { GetDynamicTimeZoneInformation(&mut info) } == u32::MAX {
+        return Err(RuleIssue::Unavailable);
+    }
+    let end = info
+        .key
+        .iter()
+        .position(|&unit| unit == 0)
+        .ok_or(RuleIssue::InvalidRule)?;
+    let name = String::from_utf16(&info.key[..end]).map_err(|_| RuleIssue::UnknownZone)?;
+    if name.is_empty() {
+        return Err(RuleIssue::UnknownZone);
+    }
+    Ok(CurrentZone {
+        name: (ZoneKind::Windows, name),
+        disable_daylight: info.disabled != 0,
+    })
+}
+
 impl RuleProvider for WindowsRules {
     fn rules(&self, zone: &Zone, local_year: u16) -> Result<Rules, RuleIssue> {
         if !matches!(zone.0, ZoneKind::Windows) {
@@ -237,6 +263,7 @@ impl Default for DynamicTimeZoneInformation {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GetDynamicTimeZoneInformation(zone: *mut DynamicTimeZoneInformation) -> u32;
     fn EnumDynamicTimeZoneInformation(index: u32, zone: *mut DynamicTimeZoneInformation) -> u32;
     fn GetTimeZoneInformationForYear(
         year: u16,

@@ -80,10 +80,25 @@ pub fn select_candidate<T>(
     Err(prior_failures)
 }
 
-#[derive(Debug)]
 pub struct ClientDirectory {
     pub root: LocalDirectory,
     pub coverage: LogPresence,
+    path: PathBuf,
+}
+
+impl std::fmt::Debug for ClientDirectory {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("ClientDirectory")
+            .field("root", &self.root)
+            .field("coverage", &self.coverage)
+            .finish()
+    }
+}
+
+impl ClientDirectory {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,7 +121,11 @@ pub fn inspect_client(path: &Path) -> Result<ClientDirectory, DiscoveryIssue> {
         },
     };
     if executable.is_ok() || coverage.previous.is_ok() || coverage.current.is_ok() {
-        return Ok(ClientDirectory { root, coverage });
+        return Ok(ClientDirectory {
+            root,
+            coverage,
+            path: path.to_path_buf(),
+        });
     }
     let issues = [executable, coverage.previous, coverage.current];
     if let Some(issue) = issues.into_iter().filter_map(Result::err).find(|issue| {

@@ -2,7 +2,7 @@ use super::events::{self, BootAnchor, Provider, Scope, Target, Trigger};
 use super::planning::{self, Archived, OpenChange, PairInput, Scene, owner};
 use super::process::{Bound, Claim, Creation, Issue, Observer, Owner, ProcessSource};
 use super::rules::{Basis, BootId, ProcessRead, ProcessState, Unavailable};
-use crate::collection::log_events::{Action, LogRole, Observation};
+use crate::collection::log_events::{Action, LocalTimestamp, LogRole, Observation};
 use crate::collection::pipeline::Coverage;
 use crate::storage::domain::{Completeness, Endpoint, TimeSource};
 use crate::storage::schema::history::RequestId;
@@ -21,6 +21,7 @@ use crate::timing::pipeline::{
 };
 use crate::timing::sessions::{Continuity, Group, SessionId, Sessions};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) struct Run<'a> {
@@ -64,6 +65,52 @@ struct Samples {
     boot: Option<BootId>,
 }
 
+/// A late Stop already proved the session and exit. Only the very next
+/// physical line can confirm the same end without its own process ID.
+#[derive(Clone, Copy)]
+struct LateStop {
+    owner: Owner,
+    role: LogRole,
+    generation: u64,
+    line: u64,
+    end_offset: u64,
+    local: LocalTimestamp,
+    utc_micros: i64,
+}
+
+impl LateStop {
+    fn confirm_remove(
+        self,
+        store: &mut Store,
+        base: &CollectionBase,
+        generation: u64,
+        event: &Observation,
+        time: &Endpoint,
+    ) -> Result<LateCommit, PlanIssue> {
+        if self.owner.device != base.device()
+            || self.owner.app != event.app
+            || self.generation != generation
+            || self.role != event.source.role
+            || self.line.checked_add(1) != Some(event.source.number)
+            || self.end_offset != event.source.bytes.start
+            || self.local != event.time
+            || !time.reliable()
+            || time.utc_micros != Some(self.utc_micros)
+        {
+            return Err(PlanIssue::PossibleLateEvidence);
+        }
+        let (revision, values) = store.recovery_head(base, self.owner)?;
+        Ok(LateCommit::checked(
+            self.owner,
+            revision,
+            values,
+            None,
+            super::rules::RULE_VERSION,
+            event,
+        ))
+    }
+}
+
 pub(crate) struct Recovery<S: ProcessSource, E> {
     observer: Observer<S>,
     events: E,
@@ -72,6 +119,8 @@ pub(crate) struct Recovery<S: ProcessSource, E> {
     retired: BTreeSet<Owner>,
     incomplete: BTreeSet<Owner>,
     boundary: Option<([u8; 16], i64)>,
+    continuous_notice_utc: Option<i64>,
+    late_stop: Option<LateStop>,
 }
 
 impl<S: ProcessSource, E: Provider> Recovery<S, E> {
@@ -84,6 +133,8 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
             retired: BTreeSet::new(),
             incomplete: BTreeSet::new(),
             boundary: None,
+            continuous_notice_utc: None,
+            late_stop: None,
         })
     }
 
@@ -94,6 +145,22 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
         self.boundary = None;
         self.retired.clear();
         self.incomplete.clear();
+        self.continuous_notice_utc = None;
+        self.late_stop = None;
+    }
+
+    pub(crate) fn set_exit_notice(&mut self, notify: Arc<dyn Fn(Bound) + Send + Sync>) {
+        self.observer.set_exit_notice(notify);
+    }
+
+    pub(crate) fn set_source_continuity(&mut self, notice_utc: Option<i64>) {
+        self.continuous_notice_utc = notice_utc;
+    }
+
+    pub(crate) fn reset_source_boundary(&mut self) {
+        self.boundary = None;
+        self.continuous_notice_utc = None;
+        self.late_stop = None;
     }
 
     pub(crate) fn sync<'evidence>(
@@ -113,6 +180,19 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
         result
     }
 
+    /// The resident host owns cancellation and drains its registrations on
+    /// pause or stop. Invalidating a source witness leaves verified process
+    /// handles available for the fresh scan.
+    pub(crate) fn sync_resident<'evidence>(
+        &mut self,
+        options: &SyncOptions<'_>,
+        context: &Context<impl RuleProvider, impl Fn(&Observation) -> Evidence<'evidence>>,
+        run: &Run<'_>,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Checked, SyncFailure> {
+        self.sync_inner(options, context, run, &mut cancelled)
+    }
+
     fn sync_inner<'evidence>(
         &mut self,
         options: &SyncOptions<'_>,
@@ -121,13 +201,17 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
         cancelled: &mut dyn FnMut() -> bool,
     ) -> Result<Checked, SyncFailure> {
         let before_scan = self.observer.now().ok();
-        let committed = pipeline::sync_planned(
+        let mut late_stop = self.late_stop;
+        let result = pipeline::sync_planned(
             options,
-            |store, _base, candidate, request, cancelled| {
-                self.prepare(store, candidate, request, context, run, cancelled)
+            &mut late_stop,
+            |store, candidate, request, prior, cancelled| {
+                self.prepare(store, (candidate, request), prior, context, run, cancelled)
             },
             &mut *cancelled,
-        )?;
+        );
+        self.late_stop = late_stop;
+        let committed = result?;
         let mut checked = Checked {
             committed,
             live: BTreeMap::new(),
@@ -194,9 +278,16 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
             boot: self.boot,
             pid,
             ordinal,
-            creation: Creation::LiveAdd {
-                witnessed_after_utc,
-                add_utc,
+            creation: match self.continuous_notice_utc {
+                Some(notice_utc) => Creation::ContinuousAdd {
+                    witnessed_after_utc,
+                    notice_utc,
+                    add_utc,
+                },
+                None => Creation::LiveAdd {
+                    witnessed_after_utc,
+                    add_utc,
+                },
             },
         };
         let binding = match self.observer.bind(claim) {
@@ -371,8 +462,8 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
     fn prepare<'base, 'evidence>(
         &mut self,
         store: &mut Store,
-        candidate: CollectionCandidate<'base>,
-        request: RequestId,
+        (candidate, request): (CollectionCandidate<'base>, RequestId),
+        late_stop: &mut Option<LateStop>,
         context: &Context<impl RuleProvider, impl Fn(&Observation) -> Evidence<'evidence>>,
         run: &Run<'_>,
         cancelled: &mut dyn FnMut() -> bool,
@@ -409,6 +500,11 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
             };
             let before = state.open(group).map(|(value, _)| value.clone());
             let time = context.endpoint(event)?;
+            let slot = usize::from(event.source.role == LogRole::Current);
+            let generation = candidate.sources()[slot]
+                .generation
+                .ok_or(StoreIssue::UnhandledObservation)?;
+            let prior = late_stop.take();
             if before.is_none()
                 && !matches!(event.action, Action::Add { .. })
                 && (known.contains(&event.app) || closed.contains(&event.app))
@@ -416,7 +512,27 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
                 if closed.contains(&event.app) {
                     return Err(PlanIssue::PossibleLateEvidence);
                 }
-                let late = self.late(store, base, event, &time.endpoint, run, cancelled)?;
+                let late = if event.action == Action::RemoveFromRunningList {
+                    prior
+                        .ok_or(PlanIssue::PossibleLateEvidence)?
+                        .confirm_remove(store, base, generation, event, &time.endpoint)?
+                } else {
+                    let stop =
+                        self.late_stop_commit(store, base, event, &time.endpoint, run, cancelled)?;
+                    *late_stop = Some(LateStop {
+                        owner: stop.owner,
+                        role: event.source.role,
+                        generation,
+                        line: event.source.number,
+                        end_offset: event.source.bytes.end,
+                        local: event.time,
+                        utc_micros: time
+                            .endpoint
+                            .utc_micros
+                            .ok_or(PlanIssue::PossibleLateEvidence)?,
+                    });
+                    stop
+                };
                 if let Some(id) = late.suggestion_key()?
                     && !store.has_recovery_suggestion(id)?
                 {
@@ -425,10 +541,6 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
                 results.apply(&[claim], CollectionChange::Late(Box::new(late)))?;
                 continue;
             }
-            let slot = usize::from(event.source.role == LogRole::Current);
-            let generation = candidate.sources()[slot]
-                .generation
-                .ok_or(StoreIssue::UnhandledObservation)?;
             let target = if let Some(before) = &before {
                 owner(base.device(), before)
             } else {
@@ -578,7 +690,7 @@ impl<S: ProcessSource, E: Provider> Recovery<S, E> {
         })
     }
 
-    fn late(
+    fn late_stop_commit(
         &mut self,
         store: &mut Store,
         base: &CollectionBase,

@@ -569,7 +569,6 @@ fn m4g_09_cli_remains_separate_and_explicit_source_does_not_fall_back() -> io::R
     for (args, code, stderr) in [
         (&[][..], 3, "NOT_IMPLEMENTED\n"),
         (&["--once"], 3, "NOT_IMPLEMENTED\n"),
-        (&["--tray"], 3, "NOT_IMPLEMENTED\n"),
         (&["--report"], 3, "NOT_IMPLEMENTED\n"),
         (&["--dashboard"], 3, "NOT_IMPLEMENTED\n"),
         (&["--verify"], 1, "VERIFY_NOT_INITIALIZED\n"),

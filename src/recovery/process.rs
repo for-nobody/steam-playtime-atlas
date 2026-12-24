@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::{NonNull, null_mut};
+use std::sync::Arc;
 use std::time::Duration;
 
 const UNIX_EPOCH_TICKS: i128 = 116_444_736_000_000_000;
@@ -62,6 +65,12 @@ pub(crate) enum Creation {
     /// A source boundary witnessed before this live Add. Historical imports cannot use it.
     LiveAdd {
         witnessed_after_utc: i64,
+        add_utc: i64,
+    },
+    /// The caller verified a continuously monitored source and a fresh Add.
+    ContinuousAdd {
+        witnessed_after_utc: i64,
+        notice_utc: i64,
         add_utc: i64,
     },
     /// Creation obtained independently for this instance, at the original FILETIME resolution.
@@ -159,9 +168,19 @@ pub(crate) trait ProcessSource {
     ) -> Result<Signal, Issue>;
     fn code(&self, handle: &Self::Handle) -> Option<u32>;
     fn now(&self) -> Result<FileTime, Issue>;
+
+    fn exit_notice(
+        &self,
+        _handle: &Self::Handle,
+        _notice: ExitNotice,
+    ) -> Result<Option<ExitWait>, Issue> {
+        Ok(None)
+    }
 }
 
 struct Watch<H> {
+    // Unregister and drain the callback before closing the observed process.
+    wait: Option<ExitWait>,
     handle: H,
     exit: Option<Exit>,
 }
@@ -171,6 +190,7 @@ pub(crate) struct Observer<S: ProcessSource> {
     boot: BootId,
     limit: usize,
     watches: BTreeMap<Bound, Watch<S::Handle>>,
+    notice: Option<Arc<dyn Fn(Bound) + Send + Sync>>,
 }
 
 impl<S: ProcessSource> Observer<S> {
@@ -184,6 +204,7 @@ impl<S: ProcessSource> Observer<S> {
             boot,
             limit,
             watches: BTreeMap::new(),
+            notice: None,
         })
     }
 
@@ -193,6 +214,10 @@ impl<S: ProcessSource> Observer<S> {
 
     pub(crate) fn len(&self) -> usize {
         self.watches.len()
+    }
+
+    pub(crate) fn set_exit_notice(&mut self, notify: Arc<dyn Fn(Bound) + Send + Sync>) {
+        self.notice = Some(notify);
     }
 
     pub(crate) fn bind(&mut self, claim: Claim) -> Result<Bound, Issue> {
@@ -239,7 +264,28 @@ impl<S: ProcessSource> Observer<S> {
             },
             creation,
         };
-        self.watches.insert(bound, Watch { handle, exit: None });
+        let wait = self
+            .notice
+            .as_ref()
+            .map(|notify| {
+                self.source.exit_notice(
+                    &handle,
+                    ExitNotice {
+                        bound,
+                        notify: Arc::clone(notify),
+                    },
+                )
+            })
+            .transpose()?
+            .flatten();
+        self.watches.insert(
+            bound,
+            Watch {
+                wait,
+                handle,
+                exit: None,
+            },
+        );
         Ok(bound)
     }
 
@@ -280,6 +326,7 @@ impl<S: ProcessSource> Observer<S> {
                     code: self.source.code(&watch.handle),
                 };
                 watch.exit = Some(exit);
+                watch.wait = None;
                 Ok(Reading::Exited { exit, first: true })
             }
         }
@@ -308,6 +355,19 @@ fn matches_creation(proof: Creation, creation: FileTime, read_utc: i64) -> Resul
                 && add_utc <= read_utc
                 && read_utc - witnessed_after_utc <= MAX_LIVE_WINDOW_MICROS
         }
+        Creation::ContinuousAdd {
+            witnessed_after_utc,
+            notice_utc,
+            add_utc,
+        } => {
+            utc_in_range(witnessed_after_utc)
+                && utc_in_range(add_utc)
+                && witnessed_after_utc <= created
+                && created <= add_utc
+                && add_utc <= notice_utc
+                && notice_utc <= read_utc
+                && read_utc - add_utc <= MAX_LIVE_WINDOW_MICROS
+        }
         Creation::Unverified => false,
     })
 }
@@ -335,8 +395,72 @@ impl Cancellation {
 #[derive(Clone, Copy)]
 pub(crate) struct Windows;
 
+pub(crate) struct ExitNotice {
+    bound: Bound,
+    notify: Arc<dyn Fn(Bound) + Send + Sync>,
+}
+
+pub(crate) struct ExitWait {
+    handle: NonNull<c_void>,
+    _notice: Box<ExitNotice>,
+}
+
+// The thread-pool wait and its context can be disarmed and drained from the
+// worker that owns the process handle. The callback never owns this guard.
+unsafe impl Send for ExitWait {}
+
+impl ExitWait {
+    fn register(process: RawHandle, notice: ExitNotice) -> Result<Self, Issue> {
+        let mut notice = Box::new(notice);
+        let wait = unsafe {
+            CreateThreadpoolWait(
+                exit_ready,
+                (&mut *notice as *mut ExitNotice).cast(),
+                null_mut(),
+            )
+        };
+        let handle = NonNull::new(wait).ok_or(Issue::WaitFailed)?;
+        unsafe { SetThreadpoolWait(wait, process, std::ptr::null()) };
+        Ok(Self {
+            handle,
+            _notice: notice,
+        })
+    }
+}
+
+impl Drop for ExitWait {
+    fn drop(&mut self) {
+        let handle = self.handle.as_ptr();
+        unsafe {
+            SetThreadpoolWait(handle, null_mut(), std::ptr::null());
+            WaitForThreadpoolWaitCallbacks(handle, 1);
+            CloseThreadpoolWait(handle);
+        }
+    }
+}
+
+unsafe extern "system" fn exit_ready(
+    _instance: *mut c_void,
+    context: *mut c_void,
+    _wait: *mut c_void,
+    result: u32,
+) {
+    if result == 0 {
+        let notice = unsafe { &*context.cast::<ExitNotice>() };
+        let _ = catch_unwind(AssertUnwindSafe(|| (notice.notify)(notice.bound)));
+    }
+}
+
 impl ProcessSource for Windows {
     type Handle = OwnedHandle;
+
+    fn exit_notice(
+        &self,
+        handle: &OwnedHandle,
+        notice: ExitNotice,
+    ) -> Result<Option<ExitWait>, Issue> {
+        ExitWait::register(handle.as_raw_handle(), notice).map(Some)
+    }
 
     fn open(&self, pid: u32) -> Result<Self::Handle, Issue> {
         const RIGHTS: u32 = 0x0010_0000 | 0x1000; // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
@@ -426,6 +550,14 @@ impl From<RawFileTime> for FileTime {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn CreateThreadpoolWait(
+        callback: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, u32),
+        context: *mut c_void,
+        environment: *mut c_void,
+    ) -> *mut c_void;
+    fn SetThreadpoolWait(wait: *mut c_void, handle: RawHandle, timeout: *const RawFileTime);
+    fn WaitForThreadpoolWaitCallbacks(wait: *mut c_void, cancel_pending: i32);
+    fn CloseThreadpoolWait(wait: *mut c_void);
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
     pub(crate) fn GetProcessTimes(
         process: RawHandle,

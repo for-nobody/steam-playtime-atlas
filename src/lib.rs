@@ -8,6 +8,7 @@ pub mod lifecycle;
     reason = "Recovery is exercised by internal library and test hosts"
 )]
 mod recovery;
+pub mod resident;
 #[cfg(windows)]
 #[allow(
     dead_code,
@@ -134,6 +135,12 @@ fn dispatch_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn resident_accepts_next_client_after_early_disconnect() -> std::io::Result<()> {
+        resident::instance::tests::accepts_next_client_after_early_disconnect()
+    }
 
     #[test]
     fn version_uses_the_package_version() {
