@@ -42,6 +42,34 @@ impl ClockSample {
         }
     }
 
+    pub(crate) fn offset(&self) -> Option<i16> {
+        let year = crate::timing::clock::civil_clock(self.utc).ok()?.time.year;
+        self.rules()
+            .rules(&self.zone.as_ref()?.name, year)
+            .ok()?
+            .period(self.utc)
+            .map(|p| p.0.minutes)
+    }
+    pub(crate) fn witnessed(&self, earlier: &Self) -> Vec<crate::timing::days::Period> {
+        use crate::timing::{days::Period, snapshot::Span};
+        if !self.follows(earlier) || self.utc - earlier.utc > 120 * SECOND {
+            return vec![];
+        }
+        let Some(zone) = self.zone.as_ref() else {
+            return vec![];
+        };
+        let Some(span) = Span::new(earlier.utc, self.utc).filter(|_| self.utc > earlier.utc) else {
+            return vec![];
+        };
+        let Ok(time) = crate::timing::clock::civil_clock(self.utc) else {
+            return vec![];
+        };
+        self.rules()
+            .rules(&zone.name, time.time.year)
+            .map(|rules| Period::from_rules(span, &zone.name, &rules))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn evidence(&self, observation: &Observation, start: Option<i64>) -> Evidence<'_> {
         let Some(zone) = self.zone.as_ref() else {
             return Evidence {

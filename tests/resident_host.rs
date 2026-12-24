@@ -1,3 +1,4 @@
+// Injected lifecycle only. Product report modes are tested in resident_product and cli.
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use steam_playtime_atlas::resident::{

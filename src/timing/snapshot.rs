@@ -189,7 +189,7 @@ pub(crate) fn reliable(point: &Endpoint) -> bool {
     point.reliable()
 }
 
-fn provisional(row: &OpenSession, confirmed_utc: i64, cutoff_utc: i64) -> Option<Span> {
+pub(crate) fn provisional(row: &OpenSession, confirmed_utc: i64, cutoff_utc: i64) -> Option<Span> {
     if row.state != OpenState::Tracking
         || row.end_candidate.is_some()
         || !utc_in_range(confirmed_utc)

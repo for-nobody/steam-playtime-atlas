@@ -1427,17 +1427,24 @@ fn m5f_08_explicit_root_and_release_cli_are_isolated() -> io::Result<()> {
     let before = [std::fs::read(&database)?, std::fs::read(&key)?];
     let invalid = marked.invalid_argument().unwrap();
     for (args, code) in [
-        (&[][..], 3),
-        (&["--once"], 3),
+        (&[][..], 1),
+        (&["--once"], 1),
         (&["--dashboard"], 3),
-        (&["--report"], 3),
+        (&["--report"], 0),
         (&["--version"], 0),
         (&["--verify"], 0),
         (&[invalid.as_str()], 2),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_PlaytimeAtlas"))
             .args(args)
-            .env("LOCALAPPDATA", &input.local)
+            .env(
+                "LOCALAPPDATA",
+                if code == 1 {
+                    input.local.join("absent")
+                } else {
+                    input.local.clone()
+                },
+            )
             .current_dir(&work)
             .output()?;
         assert_eq!(output.status.code(), Some(code));
@@ -1449,9 +1456,10 @@ fn m5f_08_explicit_root_and_release_cli_are_isolated() -> io::Result<()> {
             );
         }
     }
+    std::fs::remove_file(directory.join("Dashboard.html"))?;
     assert_eq!(marked.sandbox.snapshot()?, guarded);
     assert_eq!([std::fs::read(&database)?, std::fs::read(&key)?], before);
-    println!("M5F-08 cli_cases=8 explicit_missing=1 changed_files=0 leaked_markers=0");
+    println!("M5F-08 cli_cases=8 explicit_missing=1 changed_db_files=0 leaked_markers=0");
     marked.cleanup()?;
     input.logs.cleanup()
 }

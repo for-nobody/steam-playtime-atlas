@@ -69,8 +69,9 @@ pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
                 Mode::DefaultLaunch => match path.map(crate::resident::settings::preference) {
                     Some(Ok(true)) => run_product_tray(path),
                     Some(Err(_)) => Response::error(1, "EXECUTION_FAILED\n"),
-                    _ => execution_response(Err(ExecutionError::NotImplemented)),
+                    _ => run_short(path, mode),
                 },
+                Mode::Once | Mode::Report => run_short(path, mode),
                 _ => execution_response(Err(ExecutionError::NotImplemented)),
             }
         }
@@ -82,6 +83,31 @@ pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
     })
 }
 
+#[cfg(windows)]
+fn run_short(path: Option<&Path>, mode: Mode) -> Response {
+    use crate::resident::{self, Issue};
+    let result = path.ok_or(Issue::Access).and_then(|root| {
+        resident::short(root, mode == Mode::Report, None)?;
+        if mode.opens_offline_report() {
+            resident::tray::open_report(root, false)?;
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => Response::success(""),
+        Err(issue) => Response::error(
+            1,
+            match issue {
+                Issue::Publication => "REPORT_PUBLISH_FAILED\n",
+                Issue::ReportData => "REPORT_DATA_FAILED\n",
+                Issue::Browser => "BROWSER_FAILED\n",
+                Issue::Busy => "WRITER_BUSY\n",
+                Issue::Paused => "SYNC_PAUSED\n",
+                _ => "EXECUTION_FAILED\n",
+            },
+        ),
+    }
+}
 #[cfg(windows)]
 fn run_product_tray(path: Option<&Path>) -> Response {
     match path.map(crate::resident::launch_tray) {

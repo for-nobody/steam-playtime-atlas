@@ -1,3 +1,4 @@
+// Injected lifecycle only. Product report modes are tested in resident_product and cli.
 #[path = "support/host.rs"]
 pub mod host;
 

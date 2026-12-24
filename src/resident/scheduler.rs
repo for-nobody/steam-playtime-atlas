@@ -72,6 +72,10 @@ pub(crate) struct WindowsBackend {
     retry: Duration,
     report: Report,
     totals_version: Option<i64>,
+    publisher: Option<crate::report::publish::Publisher>,
+    alive: std::collections::BTreeMap<crate::timing::sessions::SessionId, i64>,
+    complete: Option<Commit>,
+    calendar: crate::timing::days::Calendar,
     #[cfg(test)]
     pub(crate) fixed_offset: Option<i16>,
     #[cfg(test)]
@@ -102,11 +106,20 @@ impl WindowsBackend {
                 error: None,
             },
             totals_version: None,
+            publisher: None,
+            alive: Default::default(),
+            complete: None,
+            calendar: Default::default(),
             #[cfg(test)]
             fixed_offset: None,
             #[cfg(test)]
             limits: ReadLimits::default(),
         }
+    }
+
+    pub(crate) fn with_reports(mut self) -> Self {
+        self.publisher = Some(Default::default());
+        self
     }
 
     fn bind_source(&mut self) -> bool {
@@ -179,6 +192,7 @@ impl WindowsBackend {
     }
 
     fn failed(&mut self, issue: Issue, at: Option<i64>) -> Report {
+        self.alive.clear();
         self.report = Report {
             listening: self.source.is_some(),
             attempted_utc: at,
@@ -302,6 +316,25 @@ impl Backend for WindowsBackend {
             self.observed_since = None;
             self.recovery.reset_source_boundary();
         }
+        if self.publisher.is_some()
+            && !wake.clock
+            && !interrupted
+            && let Some(prev) = &self.clock
+        {
+            for p in clock.witnessed(prev) {
+                let periods = &mut self.calendar.shared;
+                if let Some(last) = periods.last_mut() {
+                    if last.span.end > p.span.start {
+                        continue;
+                    }
+                    if last.span.end == p.span.start && last.context == p.context {
+                        last.span.end = p.span.end;
+                        continue;
+                    }
+                }
+                periods.push(p);
+            }
+        }
         self.clock = Some(clock.clone());
         if wake.recheck
             && !wake.urgent_except_recheck()
@@ -377,12 +410,16 @@ impl Backend for WindowsBackend {
                     && (source.watch.epoch() != watch_epoch
                         || self.notices.as_ref().map(Notices::clock_epoch) != clock_epoch))
         };
+        self.alive.clear();
         let (result, live, error) = if self.boot.is_some() {
             match self
                 .recovery
                 .sync_resident(&options, &context, &run, cancelled)
             {
-                Ok(checked) => (checked.committed, checked.live.len(), None),
+                Ok(checked) => {
+                    self.alive = checked.live;
+                    (checked.committed, self.alive.len(), None)
+                }
                 Err(failure) => (*failure.committed, 0, Some(sync_issue(failure.reason))),
             }
         } else {
@@ -407,7 +444,9 @@ impl Backend for WindowsBackend {
                 .sources
                 .iter()
                 .any(|source| source.lines != 0 && source.committed_offset.is_some());
-        if let Some(version) = result.committed_version {
+        if let Some(version) = result.committed_version
+            && self.report.committed.is_none_or(|v| v.version != version)
+        {
             self.report.committed = Some(Commit {
                 utc_micros: clock.utc,
                 version,
@@ -415,6 +454,7 @@ impl Backend for WindowsBackend {
         }
         let still_watched = source.watch.epoch() == watch_epoch && watch_epoch.is_some();
         if still_watched && coverage == Coverage::Complete && error.is_none() && !self.report.more {
+            self.complete = self.report.committed;
             if self.observed_since.is_none() {
                 self.observed_since = Some(clock);
             }
@@ -431,7 +471,66 @@ impl Backend for WindowsBackend {
         self.report
     }
 
+    fn publish(&mut self, action: Action, cancel: &Cancel) -> Result<(), Issue> {
+        use crate::report::{Evidence, Request, publish};
+        let Some(publisher) = self.publisher.as_mut() else {
+            return Ok(());
+        };
+        if cancel.requested() {
+            return Err(Issue::Cancelled);
+        }
+        if let Action::View(pending) = action {
+            match super::tray::open_report(&self.parent, pending) {
+                Err(Issue::Publication) => {}
+                result => return result,
+            }
+        }
+        let clock = ClockSample::read().ok_or(Issue::Evidence)?;
+        let refreshing = action == Action::Refresh;
+        let sync = self
+            .report
+            .committed
+            .filter(|_| refreshing)
+            .map(|committed| Evidence {
+                committed,
+                complete: self.complete,
+                coverage: self.report.coverage,
+                alive: if self.report.error.is_none() {
+                    self.alive.clone()
+                } else {
+                    Default::default()
+                },
+            });
+        let request = Request {
+            generated: clock.utc,
+            cutoff: clock.utc,
+            offset: clock.offset(),
+            calendar: &self.calendar,
+            sync: sync.as_ref(),
+            unavailable: refreshing && self.report.coverage == Coverage::Unavailable,
+            page_size: 256,
+        };
+        publisher
+            .run(&self.parent, request, !refreshing, |step| {
+                if step != publish::Step::Published && cancel.requested() {
+                    Err(publish::Issue::Cancelled)
+                } else {
+                    Ok(())
+                }
+            })
+            .map_err(|issue| match issue {
+                publish::Issue::Data => Issue::ReportData,
+                publish::Issue::Cancelled => Issue::Cancelled,
+                _ => Issue::Publication,
+            })?;
+        if let Action::View(pending) = action {
+            super::tray::open_report(&self.parent, pending)?;
+        }
+        Ok(())
+    }
+
     fn pause(&mut self) {
+        self.alive.clear();
         self.source = None;
         self.observed_since = None;
         self.notices = None;

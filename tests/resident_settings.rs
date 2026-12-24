@@ -8,6 +8,8 @@
 pub mod collection;
 #[path = "../src/recovery/mod.rs"]
 mod recovery;
+#[path = "../src/report/mod.rs"]
+mod report;
 #[path = "../src/resident.rs"]
 mod resident;
 #[path = "../src/storage/mod.rs"]

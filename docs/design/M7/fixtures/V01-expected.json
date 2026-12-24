@@ -1,0 +1,2526 @@
+{
+  "id": "V01",
+  "unit": "minute",
+  "scopes": {
+    "full": {
+      "A": {
+        "games": "A",
+        "first_date": "2031-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 119,
+        "by_game_minutes": {
+          "A": 19545
+        },
+        "union_minutes": 19545,
+        "duplicate_minutes": 0,
+        "active_days": 119,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          21,
+          36,
+          33,
+          39,
+          53,
+          36,
+          11
+        ],
+        "preference": 18
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2031-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 99,
+        "by_game_minutes": {
+          "B": 16410
+        },
+        "union_minutes": 16410,
+        "duplicate_minutes": 0,
+        "active_days": 99,
+        "ending_streak": 2,
+        "longest_streak": 3,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          16,
+          23,
+          25,
+          28,
+          52,
+          37,
+          4
+        ],
+        "preference": 18
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2031-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 109,
+        "by_game_minutes": {
+          "C": 18840
+        },
+        "union_minutes": 18840,
+        "duplicate_minutes": 0,
+        "active_days": 109,
+        "ending_streak": 0,
+        "longest_streak": 4,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          20,
+          28,
+          27,
+          26,
+          55,
+          40,
+          9
+        ],
+        "preference": 18
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2031-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 218,
+        "by_game_minutes": {
+          "A": 19545,
+          "B": 16410
+        },
+        "union_minutes": 35160,
+        "duplicate_minutes": 795,
+        "active_days": 192,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          37,
+          59,
+          58,
+          67,
+          96,
+          69,
+          15
+        ],
+        "preference": 18
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2031-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 228,
+        "by_game_minutes": {
+          "A": 19545,
+          "C": 18840
+        },
+        "union_minutes": 37905,
+        "duplicate_minutes": 480,
+        "active_days": 208,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          41,
+          64,
+          60,
+          65,
+          102,
+          75,
+          19
+        ],
+        "preference": 18
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2031-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 208,
+        "by_game_minutes": {
+          "B": 16410,
+          "C": 18840
+        },
+        "union_minutes": 34755,
+        "duplicate_minutes": 495,
+        "active_days": 192,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          36,
+          51,
+          52,
+          54,
+          103,
+          75,
+          13
+        ],
+        "preference": 18
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2031-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 327,
+        "by_game_minutes": {
+          "A": 19545,
+          "B": 16410,
+          "C": 18840
+        },
+        "union_minutes": 53025,
+        "duplicate_minutes": 1770,
+        "active_days": 266,
+        "ending_streak": 9,
+        "longest_streak": 10,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          57,
+          87,
+          85,
+          93,
+          141,
+          106,
+          23
+        ],
+        "preference": 18
+      }
+    },
+    "last365": {
+      "A": {
+        "games": "A",
+        "first_date": "2031-03-30",
+        "last_date": "2032-03-28",
+        "formal_count": 94,
+        "by_game_minutes": {
+          "A": 15810
+        },
+        "union_minutes": 15810,
+        "duplicate_minutes": 0,
+        "active_days": 94,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          15,
+          25,
+          25,
+          32,
+          47,
+          31,
+          9
+        ],
+        "preference": 18
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2031-03-30",
+        "last_date": "2032-03-28",
+        "formal_count": 82,
+        "by_game_minutes": {
+          "B": 13875
+        },
+        "union_minutes": 13875,
+        "duplicate_minutes": 0,
+        "active_days": 82,
+        "ending_streak": 2,
+        "longest_streak": 3,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          8,
+          16,
+          22,
+          25,
+          47,
+          33,
+          4
+        ],
+        "preference": 18
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2031-03-30",
+        "last_date": "2032-03-28",
+        "formal_count": 99,
+        "by_game_minutes": {
+          "C": 17130
+        },
+        "union_minutes": 17130,
+        "duplicate_minutes": 0,
+        "active_days": 99,
+        "ending_streak": 0,
+        "longest_streak": 4,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          16,
+          24,
+          23,
+          24,
+          50,
+          40,
+          9
+        ],
+        "preference": 18
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2031-03-30",
+        "last_date": "2032-03-28",
+        "formal_count": 176,
+        "by_game_minutes": {
+          "A": 15810,
+          "B": 13875
+        },
+        "union_minutes": 28920,
+        "duplicate_minutes": 765,
+        "active_days": 154,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          23,
+          41,
+          47,
+          57,
+          86,
+          60,
+          13
+        ],
+        "preference": 18
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2031-03-30",
+        "last_date": "2032-03-28",
+        "formal_count": 193,
+        "by_game_minutes": {
+          "A": 15810,
+          "C": 17130
+        },
+        "union_minutes": 32595,
+        "duplicate_minutes": 345,
+        "active_days": 177,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          31,
+          49,
+          48,
+          56,
+          92,
+          70,
+          17
+        ],
+        "preference": 18
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2031-03-30",
+        "last_date": "2032-03-28",
+        "formal_count": 181,
+        "by_game_minutes": {
+          "B": 13875,
+          "C": 17130
+        },
+        "union_minutes": 30510,
+        "duplicate_minutes": 495,
+        "active_days": 166,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          24,
+          40,
+          45,
+          49,
+          93,
+          71,
+          13
+        ],
+        "preference": 18
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2031-03-30",
+        "last_date": "2032-03-28",
+        "formal_count": 275,
+        "by_game_minutes": {
+          "A": 15810,
+          "B": 13875,
+          "C": 17130
+        },
+        "union_minutes": 45210,
+        "duplicate_minutes": 1605,
+        "active_days": 223,
+        "ending_streak": 9,
+        "longest_streak": 10,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          39,
+          65,
+          70,
+          81,
+          127,
+          97,
+          21
+        ],
+        "preference": 18
+      }
+    },
+    "year": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 28,
+        "by_game_minutes": {
+          "A": 5175
+        },
+        "union_minutes": 5175,
+        "duplicate_minutes": 0,
+        "active_days": 28,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          5,
+          9,
+          8,
+          8,
+          13,
+          11,
+          7
+        ],
+        "preference": "dispersed"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 20,
+        "by_game_minutes": {
+          "B": 3435
+        },
+        "union_minutes": 3435,
+        "duplicate_minutes": 0,
+        "active_days": 20,
+        "ending_streak": 2,
+        "longest_streak": 2,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          3,
+          5,
+          6,
+          11,
+          9,
+          2
+        ],
+        "preference": 18
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 22,
+        "by_game_minutes": {
+          "C": 3480
+        },
+        "union_minutes": 3480,
+        "duplicate_minutes": 0,
+        "active_days": 22,
+        "ending_streak": 0,
+        "longest_streak": 3,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          3,
+          5,
+          6,
+          12,
+          10,
+          3
+        ],
+        "preference": "dispersed"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 48,
+        "by_game_minutes": {
+          "A": 5175,
+          "B": 3435
+        },
+        "union_minutes": 8430,
+        "duplicate_minutes": 180,
+        "active_days": 41,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          6,
+          12,
+          13,
+          14,
+          22,
+          19,
+          9
+        ],
+        "preference": "dispersed"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 50,
+        "by_game_minutes": {
+          "A": 5175,
+          "C": 3480
+        },
+        "union_minutes": 8490,
+        "duplicate_minutes": 165,
+        "active_days": 44,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          6,
+          12,
+          13,
+          14,
+          23,
+          20,
+          9
+        ],
+        "preference": "dispersed"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 42,
+        "by_game_minutes": {
+          "B": 3435,
+          "C": 3480
+        },
+        "union_minutes": 6855,
+        "duplicate_minutes": 60,
+        "active_days": 39,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          2,
+          6,
+          10,
+          12,
+          22,
+          19,
+          5
+        ],
+        "preference": "dispersed"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-01-01",
+        "last_date": "2032-03-28",
+        "formal_count": 70,
+        "by_game_minutes": {
+          "A": 5175,
+          "B": 3435,
+          "C": 3480
+        },
+        "union_minutes": 11685,
+        "duplicate_minutes": 405,
+        "active_days": 55,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          7,
+          15,
+          18,
+          20,
+          31,
+          28,
+          11
+        ],
+        "preference": "dispersed"
+      }
+    },
+    "month": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-01",
+        "last_date": "2032-03-28",
+        "formal_count": 12,
+        "by_game_minutes": {
+          "A": 1980
+        },
+        "union_minutes": 1980,
+        "duplicate_minutes": 0,
+        "active_days": 12,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          2,
+          3,
+          1,
+          2,
+          4,
+          7,
+          5
+        ],
+        "preference": 20
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-01",
+        "last_date": "2032-03-28",
+        "formal_count": 7,
+        "by_game_minutes": {
+          "B": 1155
+        },
+        "union_minutes": 1155,
+        "duplicate_minutes": 0,
+        "active_days": 7,
+        "ending_streak": 2,
+        "longest_streak": 2,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          3,
+          4,
+          5,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-01",
+        "last_date": "2032-03-28",
+        "formal_count": 8,
+        "by_game_minutes": {
+          "C": 1035
+        },
+        "union_minutes": 1035,
+        "duplicate_minutes": 0,
+        "active_days": 8,
+        "ending_streak": 0,
+        "longest_streak": 3,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          4,
+          3,
+          2,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-01",
+        "last_date": "2032-03-28",
+        "formal_count": 19,
+        "by_game_minutes": {
+          "A": 1980,
+          "B": 1155
+        },
+        "union_minutes": 3015,
+        "duplicate_minutes": 120,
+        "active_days": 14,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          2,
+          3,
+          3,
+          5,
+          7,
+          11,
+          5
+        ],
+        "preference": 20
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-01",
+        "last_date": "2032-03-28",
+        "formal_count": 20,
+        "by_game_minutes": {
+          "A": 1980,
+          "C": 1035
+        },
+        "union_minutes": 2865,
+        "duplicate_minutes": 150,
+        "active_days": 16,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          2,
+          4,
+          2,
+          6,
+          6,
+          8,
+          5
+        ],
+        "preference": 20
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-01",
+        "last_date": "2032-03-28",
+        "formal_count": 15,
+        "by_game_minutes": {
+          "B": 1155,
+          "C": 1035
+        },
+        "union_minutes": 2190,
+        "duplicate_minutes": 0,
+        "active_days": 14,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          3,
+          7,
+          7,
+          7,
+          1
+        ],
+        "preference": "dispersed"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-01",
+        "last_date": "2032-03-28",
+        "formal_count": 27,
+        "by_game_minutes": {
+          "A": 1980,
+          "B": 1155,
+          "C": 1035
+        },
+        "union_minutes": 3900,
+        "duplicate_minutes": 270,
+        "active_days": 18,
+        "ending_streak": 9,
+        "longest_streak": 9,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          2,
+          4,
+          4,
+          9,
+          9,
+          12,
+          5
+        ],
+        "preference": 20
+      }
+    },
+    "week": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-28",
+        "formal_count": 7,
+        "by_game_minutes": {
+          "A": 1035
+        },
+        "union_minutes": 1035,
+        "duplicate_minutes": 0,
+        "active_days": 7,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          0,
+          0,
+          2,
+          5,
+          4
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-28",
+        "formal_count": 4,
+        "by_game_minutes": {
+          "B": 525
+        },
+        "union_minutes": 525,
+        "duplicate_minutes": 0,
+        "active_days": 4,
+        "ending_streak": 2,
+        "longest_streak": 2,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          1,
+          2,
+          2,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-28",
+        "formal_count": 4,
+        "by_game_minutes": {
+          "C": 450
+        },
+        "union_minutes": 450,
+        "duplicate_minutes": 0,
+        "active_days": 4,
+        "ending_streak": 0,
+        "longest_streak": 3,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          2,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-28",
+        "formal_count": 11,
+        "by_game_minutes": {
+          "A": 1035,
+          "B": 525
+        },
+        "union_minutes": 1440,
+        "duplicate_minutes": 120,
+        "active_days": 7,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          2,
+          1,
+          3,
+          6,
+          4
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-28",
+        "formal_count": 11,
+        "by_game_minutes": {
+          "A": 1035,
+          "C": 450
+        },
+        "union_minutes": 1335,
+        "duplicate_minutes": 150,
+        "active_days": 7,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          1,
+          1,
+          0,
+          1,
+          3,
+          5,
+          4
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-28",
+        "formal_count": 8,
+        "by_game_minutes": {
+          "B": 525,
+          "C": 450
+        },
+        "union_minutes": 975,
+        "duplicate_minutes": 0,
+        "active_days": 7,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          2,
+          2,
+          4,
+          3,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-28",
+        "formal_count": 15,
+        "by_game_minutes": {
+          "A": 1035,
+          "B": 525,
+          "C": 450
+        },
+        "union_minutes": 1740,
+        "duplicate_minutes": 270,
+        "active_days": 7,
+        "ending_streak": 7,
+        "longest_streak": 7,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          1,
+          1,
+          2,
+          2,
+          4,
+          6,
+          4
+        ],
+        "preference": "sparse"
+      }
+    },
+    "2032-03-22": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-22",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 75
+        },
+        "union_minutes": 75,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-22",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 165
+        },
+        "union_minutes": 165,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-22",
+        "formal_count": 0,
+        "by_game_minutes": {
+          "C": 0
+        },
+        "union_minutes": 0,
+        "duplicate_minutes": 0,
+        "active_days": 0,
+        "ending_streak": 0,
+        "longest_streak": 0,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-22",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 75,
+          "B": 165
+        },
+        "union_minutes": 240,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-22",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 75,
+          "C": 0
+        },
+        "union_minutes": 75,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-22",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 165,
+          "C": 0
+        },
+        "union_minutes": 165,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-22",
+        "last_date": "2032-03-22",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 75,
+          "B": 165,
+          "C": 0
+        },
+        "union_minutes": 240,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      }
+    },
+    "2032-03-23": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-23",
+        "last_date": "2032-03-23",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 90
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-23",
+        "last_date": "2032-03-23",
+        "formal_count": 0,
+        "by_game_minutes": {
+          "B": 0
+        },
+        "union_minutes": 0,
+        "duplicate_minutes": 0,
+        "active_days": 0,
+        "ending_streak": 0,
+        "longest_streak": 0,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-23",
+        "last_date": "2032-03-23",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "C": 60
+        },
+        "union_minutes": 60,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-23",
+        "last_date": "2032-03-23",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 90,
+          "B": 0
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-23",
+        "last_date": "2032-03-23",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 90,
+          "C": 60
+        },
+        "union_minutes": 150,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-23",
+        "last_date": "2032-03-23",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 0,
+          "C": 60
+        },
+        "union_minutes": 60,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-23",
+        "last_date": "2032-03-23",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 90,
+          "B": 0,
+          "C": 60
+        },
+        "union_minutes": 150,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      }
+    },
+    "2032-03-24": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-24",
+        "last_date": "2032-03-24",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 180
+        },
+        "union_minutes": 180,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-24",
+        "last_date": "2032-03-24",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 150
+        },
+        "union_minutes": 150,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-24",
+        "last_date": "2032-03-24",
+        "formal_count": 0,
+        "by_game_minutes": {
+          "C": 0
+        },
+        "union_minutes": 0,
+        "duplicate_minutes": 0,
+        "active_days": 0,
+        "ending_streak": 0,
+        "longest_streak": 0,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-24",
+        "last_date": "2032-03-24",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 180,
+          "B": 150
+        },
+        "union_minutes": 330,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-24",
+        "last_date": "2032-03-24",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 180,
+          "C": 0
+        },
+        "union_minutes": 180,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-24",
+        "last_date": "2032-03-24",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 150,
+          "C": 0
+        },
+        "union_minutes": 150,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-24",
+        "last_date": "2032-03-24",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 180,
+          "B": 150,
+          "C": 0
+        },
+        "union_minutes": 330,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      }
+    },
+    "2032-03-25": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-25",
+        "last_date": "2032-03-25",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 210
+        },
+        "union_minutes": 210,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-25",
+        "last_date": "2032-03-25",
+        "formal_count": 0,
+        "by_game_minutes": {
+          "B": 0
+        },
+        "union_minutes": 0,
+        "duplicate_minutes": 0,
+        "active_days": 0,
+        "ending_streak": 0,
+        "longest_streak": 0,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-25",
+        "last_date": "2032-03-25",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "C": 60
+        },
+        "union_minutes": 60,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-25",
+        "last_date": "2032-03-25",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 210,
+          "B": 0
+        },
+        "union_minutes": 210,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-25",
+        "last_date": "2032-03-25",
+        "formal_count": 3,
+        "by_game_minutes": {
+          "A": 210,
+          "C": 60
+        },
+        "union_minutes": 270,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-25",
+        "last_date": "2032-03-25",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 0,
+          "C": 60
+        },
+        "union_minutes": 60,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-25",
+        "last_date": "2032-03-25",
+        "formal_count": 3,
+        "by_game_minutes": {
+          "A": 210,
+          "B": 0,
+          "C": 60
+        },
+        "union_minutes": 270,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      }
+    },
+    "2032-03-26": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-26",
+        "last_date": "2032-03-26",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 90
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-26",
+        "last_date": "2032-03-26",
+        "formal_count": 0,
+        "by_game_minutes": {
+          "B": 0
+        },
+        "union_minutes": 0,
+        "duplicate_minutes": 0,
+        "active_days": 0,
+        "ending_streak": 0,
+        "longest_streak": 0,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-26",
+        "last_date": "2032-03-26",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "C": 210
+        },
+        "union_minutes": 210,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-26",
+        "last_date": "2032-03-26",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 90,
+          "B": 0
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-26",
+        "last_date": "2032-03-26",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 90,
+          "C": 210
+        },
+        "union_minutes": 210,
+        "duplicate_minutes": 90,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-26",
+        "last_date": "2032-03-26",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 0,
+          "C": 210
+        },
+        "union_minutes": 210,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-26",
+        "last_date": "2032-03-26",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 90,
+          "B": 0,
+          "C": 210
+        },
+        "union_minutes": 210,
+        "duplicate_minutes": 90,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      }
+    },
+    "2032-03-27": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-27",
+        "last_date": "2032-03-27",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 300
+        },
+        "union_minutes": 300,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-27",
+        "last_date": "2032-03-27",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 120
+        },
+        "union_minutes": 120,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-27",
+        "last_date": "2032-03-27",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "C": 120
+        },
+        "union_minutes": 120,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-27",
+        "last_date": "2032-03-27",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 300,
+          "B": 120
+        },
+        "union_minutes": 300,
+        "duplicate_minutes": 120,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-27",
+        "last_date": "2032-03-27",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 300,
+          "C": 120
+        },
+        "union_minutes": 360,
+        "duplicate_minutes": 60,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-27",
+        "last_date": "2032-03-27",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "B": 120,
+          "C": 120
+        },
+        "union_minutes": 240,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-27",
+        "last_date": "2032-03-27",
+        "formal_count": 3,
+        "by_game_minutes": {
+          "A": 300,
+          "B": 120,
+          "C": 120
+        },
+        "union_minutes": 360,
+        "duplicate_minutes": 180,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "preference": "sparse"
+      }
+    },
+    "2032-03-28": {
+      "A": {
+        "games": "A",
+        "first_date": "2032-03-28",
+        "last_date": "2032-03-28",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 90
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "B": {
+        "games": "B",
+        "first_date": "2032-03-28",
+        "last_date": "2032-03-28",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 90
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "C": {
+        "games": "C",
+        "first_date": "2032-03-28",
+        "last_date": "2032-03-28",
+        "formal_count": 0,
+        "by_game_minutes": {
+          "C": 0
+        },
+        "union_minutes": 0,
+        "duplicate_minutes": 0,
+        "active_days": 0,
+        "ending_streak": 0,
+        "longest_streak": 0,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AB": {
+        "games": "AB",
+        "first_date": "2032-03-28",
+        "last_date": "2032-03-28",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 90,
+          "B": 90
+        },
+        "union_minutes": 180,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "AC": {
+        "games": "AC",
+        "first_date": "2032-03-28",
+        "last_date": "2032-03-28",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "A": 90,
+          "C": 0
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "BC": {
+        "games": "BC",
+        "first_date": "2032-03-28",
+        "last_date": "2032-03-28",
+        "formal_count": 1,
+        "by_game_minutes": {
+          "B": 90,
+          "C": 0
+        },
+        "union_minutes": 90,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      },
+      "ABC": {
+        "games": "ABC",
+        "first_date": "2032-03-28",
+        "last_date": "2032-03-28",
+        "formal_count": 2,
+        "by_game_minutes": {
+          "A": 90,
+          "B": 90,
+          "C": 0
+        },
+        "union_minutes": 180,
+        "duplicate_minutes": 0,
+        "active_days": 1,
+        "ending_streak": 1,
+        "longest_streak": 1,
+        "hits_2h": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preference": "sparse"
+      }
+    }
+  }
+}

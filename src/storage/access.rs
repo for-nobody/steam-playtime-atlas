@@ -36,13 +36,13 @@ impl Drop for LocalAllocation {
     }
 }
 
-pub(super) struct CurrentUser {
+pub(crate) struct CurrentUser {
     sid: String,
     directory: LocalAllocation,
 }
 
 impl CurrentUser {
-    pub(super) fn load() -> Result<Self, AccessIssue> {
+    pub(crate) fn load() -> Result<Self, AccessIssue> {
         let sid = current_sid()?;
         let directory = descriptor(&format!("O:{sid}D:P(A;OICI;FA;;;{sid})"))?;
         Ok(Self { sid, directory })
@@ -64,7 +64,7 @@ impl CurrentUser {
         Err(AccessIssue::DirectoryCreation)
     }
 
-    pub(super) fn verify(&self, file: &File, directory: bool) -> Result<(), AccessIssue> {
+    pub(crate) fn verify(&self, file: &File, directory: bool) -> Result<(), AccessIssue> {
         let mut owner = null_mut();
         let mut acl = null_mut();
         let mut returned = null_mut();
@@ -134,7 +134,7 @@ impl CurrentUser {
         }
     }
 
-    pub(super) fn lock(&self, parent: &File) -> Result<InitializationLock, AccessIssue> {
+    pub(crate) fn lock(&self, parent: &File) -> Result<InitializationLock, AccessIssue> {
         let (volume, id) = identify(parent).ok_or(AccessIssue::Lock)?.parts();
         let mut name = format!(r"Global\SteamPlaytimeAtlas-Init-{volume:016x}-");
         for byte in id {
@@ -159,7 +159,7 @@ impl CurrentUser {
     }
 }
 
-pub(super) struct InitializationLock(OwnedHandle);
+pub(crate) struct InitializationLock(OwnedHandle);
 
 impl Drop for InitializationLock {
     fn drop(&mut self) {
@@ -170,7 +170,7 @@ impl Drop for InitializationLock {
     }
 }
 
-pub(super) fn require_single_link(file: &File) -> Result<(), AccessIssue> {
+pub(crate) fn require_single_link(file: &File) -> Result<(), AccessIssue> {
     let mut info = FileStandardInfo {
         allocation: 0,
         length: 0,

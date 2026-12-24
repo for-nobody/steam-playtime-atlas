@@ -74,11 +74,14 @@ fn unimplemented_and_invalid_requests_have_no_side_effects() -> io::Result<()> {
     fs::set_permissions(&input, read_only)?;
 
     let pending: &[&[&str]] = &[
+        #[cfg(not(windows))]
         &[],
+        #[cfg(not(windows))]
         &["--once"],
         #[cfg(not(windows))]
         &["--tray"],
         &["--dashboard"],
+        #[cfg(not(windows))]
         &["--report"],
     ];
     let invalid: &[&[&str]] = &[
@@ -96,6 +99,14 @@ fn unimplemented_and_invalid_requests_have_no_side_effects() -> io::Result<()> {
         &["position"],
     ];
     for (cases, code, stderr) in [
+        #[cfg(windows)]
+        (
+            &[&[][..], &["--once"], &["--tray"]][..],
+            1,
+            "EXECUTION_FAILED\n",
+        ),
+        #[cfg(windows)]
+        (&[&["--report"][..]][..], 1, "REPORT_DATA_FAILED\n"),
         (pending, 3, "NOT_IMPLEMENTED\n"),
         (invalid, 2, "INVALID_ARGUMENT\n"),
     ] {

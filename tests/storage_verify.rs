@@ -639,20 +639,30 @@ fn arguments_and_version_pass_through_without_touching_storage() -> io::Result<(
         "",
     );
     assert_entry(
-        &run(&vault, &vault.parent(), &[])?,
+        &run(&vault, &vault.parent().join("absent"), &[])?,
         1,
         "",
         "EXECUTION_FAILED\n",
     );
-    for args in [&["--once"][..], &["--report"], &["--dashboard"]] {
-        assert_entry(
-            &run(&vault, &vault.parent(), args)?,
-            3,
-            "",
-            "NOT_IMPLEMENTED\n",
-        );
-    }
+    assert_entry(
+        &run(&vault, &vault.parent().join("absent"), &["--once"])?,
+        1,
+        "",
+        "EXECUTION_FAILED\n",
+    );
+    assert_entry(
+        &run(&vault, &vault.parent(), &["--report"])?,
+        1,
+        "",
+        "REPORT_DATA_FAILED\n",
+    );
+    assert_entry(
+        &run(&vault, &vault.parent(), &["--dashboard"])?,
+        3,
+        "",
+        "NOT_IMPLEMENTED\n",
+    );
     unchanged(&vault, &before)?;
-    println!("M3H-06 invalid=3 version=1 pending=3 default_protected=1 unexpected_writes=0");
+    println!("M3H-06 invalid=3 version=1 pending=1 protected=3 unexpected_writes=0");
     Ok(())
 }

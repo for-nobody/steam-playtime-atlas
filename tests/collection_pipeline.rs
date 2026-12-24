@@ -726,8 +726,8 @@ fn official_binary_stays_unconnected_to_the_test_receiver() -> io::Result<()> {
     let work = fixture.sandbox.path("work")?;
     let local_data = fixture.sandbox.path("LocalAppData")?;
     for (args, code) in [
-        (&[][..], 3),
-        (&["--once"][..], 3),
+        (&[][..], if cfg!(windows) { 1 } else { 3 }),
+        (&["--once"][..], if cfg!(windows) { 1 } else { 3 }),
         (&["--version"][..], 0),
         (&["--collect-synthetic"][..], 2),
     ] {

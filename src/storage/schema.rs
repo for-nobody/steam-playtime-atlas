@@ -20,6 +20,8 @@ mod authorization;
 pub(crate) mod effective;
 #[path = "schema/history.rs"]
 pub(crate) mod history;
+#[path = "schema/report.rs"]
+pub(crate) mod report;
 #[path = "schema/request.rs"]
 mod request;
 #[path = "schema/runtime.rs"]
@@ -406,6 +408,24 @@ impl Store {
         &mut self.database.connection
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_report_batch(
+        &mut self,
+        rows: &[OriginalSession],
+    ) -> Result<usize, StoreIssue> {
+        let tx = self.write_transaction()?;
+        let mut inserted = 0;
+        for row in rows {
+            if Self::append_original_in(&tx, row)?.1 {
+                inserted += 1;
+            }
+        }
+        if inserted != 0 {
+            request::advance_version(&tx)?;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
     #[cfg(test)]
     pub(crate) fn test_cache_spill(&mut self) -> Result<(), StoreIssue> {
         use rusqlite::hooks::{AuthContext, Authorization};

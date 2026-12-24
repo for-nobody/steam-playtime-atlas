@@ -270,7 +270,7 @@ fn m5_fault_worker() -> io::Result<()> {
     if mode == "privacy" {
         let marker = std::env::var(MARKER).map_err(io::Error::other)?;
         assert!(std::env::args().any(|argument| argument == marker));
-        let number = synthetic_fault(&marker);
+        let number = synthetic_fault(&format!("{marker}-event"));
         println!("privacy argv=1 event_rejected={number}");
         return Ok(());
     }
@@ -957,7 +957,9 @@ fn m5g_07_markers_stay_outside_business_and_child_diagnostics() -> io::Result<()
     let mut case = Case::new()?;
     let old = seed(&mut case, "late")?;
     let marker = format!("sample-{}-m5g", std::process::id());
-    let source_line = format!("unknown XXGame {marker}\r\n");
+    let source_line = format!(
+        "unknown XXGame {marker}-log X:\\{marker}-path\\XXGame.exe --private={marker}-command\r\n"
+    );
     case.source
         .sandbox
         .append(CURRENT, source_line.as_bytes())?;
@@ -1010,6 +1012,25 @@ fn m5g_07_markers_stay_outside_business_and_child_diagnostics() -> io::Result<()
     );
     let local = case.vault.parent();
     schema::verification::verify_read_only(&local).unwrap();
+    let work = case.source.sandbox.path("work")?;
+    // Exercise the real read-only entry and the diagnostic path against this store.
+    let bad = format!("--{marker}-diagnostic");
+    for (option, code) in [("--report", 0), (bad.as_str(), 2)] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_PlaytimeAtlas"))
+            .env("LOCALAPPDATA", &local)
+            .current_dir(&work)
+            .arg(option)
+            .output()?;
+        assert_eq!(out.status.code(), Some(code));
+        for bytes in [&out.stdout, &out.stderr] {
+            assert!(!bytes.windows(marker.len()).any(|v| v == marker.as_bytes()));
+        }
+    }
+    let file = lifecycle::data_directory(&local).join("Dashboard.html");
+    let text = std::fs::read_to_string(&file)?;
+    assert!(!text.contains(&marker) && text.ends_with("</html>"));
+    std::fs::remove_file(file)?;
+    assert_eq!(case.source.sandbox.snapshot()?, frozen);
     println!(
         "M5G-07 log_marker=1 argv_marker=1 event_marker=1 protected_matches={leaked} changed_sources=0 residual_children=0"
     );

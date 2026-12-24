@@ -33,7 +33,7 @@ pub(crate) fn launch_tray(local_app_data: &std::path::Path) -> Result<(), Issue>
         Claim::Owner(owner) => tray::run(
             local_app_data,
             &owner,
-            WindowsBackend::new(local_app_data.to_path_buf(), None),
+            WindowsBackend::new(local_app_data.to_path_buf(), None).with_reports(),
         ),
         Claim::Occupied => {
             match scope.forward(Request::ConfirmTray, request_id()?, Duration::from_secs(4)) {
@@ -81,6 +81,10 @@ pub enum Issue {
     Evidence,
     Cancelled,
     Startup,
+    ReportData,
+    Publication,
+    Browser,
+    Paused,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,6 +123,7 @@ pub struct Snapshot {
     pub live: usize,
     pub settings: Option<Settings>,
     pub error: Option<Issue>,
+    pub report_error: Option<Issue>,
 }
 
 impl Default for Snapshot {
@@ -136,12 +141,16 @@ impl Default for Snapshot {
             live: 0,
             settings: None,
             error: None,
+            report_error: None,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Refresh,
+    Rebuild,
+    View(bool),
     Sync,
     Pause,
     Resume,
@@ -221,6 +230,9 @@ pub trait Backend: Send + 'static {
     fn monitor(&mut self, notices: Notices, cancel: &Cancel) -> Result<bool, Issue>;
     fn sync(&mut self, wake: Wake, cancel: &Cancel) -> Report;
     fn pause(&mut self);
+    fn publish(&mut self, _action: Action, _cancel: &Cancel) -> Result<(), Issue> {
+        Ok(())
+    }
 
     fn settings(&mut self, _action: Action) -> (Option<Settings>, Result<(), Issue>) {
         (None, Err(Issue::Access))
@@ -418,7 +430,7 @@ impl Control {
                 Reply::Accepted
             }
             (Phase::Paused, Action::Pause) | (Phase::Ready, Action::Resume) => Reply::Unchanged,
-            (Phase::Paused | Phase::Pausing, Action::Sync) => Reply::Paused,
+            (Phase::Paused | Phase::Pausing, Action::Sync | Action::Refresh) => Reply::Paused,
             (Phase::Pausing | Phase::Resuming, Action::Pause | Action::Resume) => Reply::Busy,
             (Phase::Ready, Action::Pause) => {
                 if state.commands.len() == QUEUE_LIMIT
@@ -657,7 +669,16 @@ fn execute(
     cancel: &Cancel,
 ) -> Reply {
     match action {
-        Action::Sync if control.snapshot().phase == Phase::Ready => synchronize(
+        Action::Rebuild | Action::View(_) => {
+            control.update(|s| s.snapshot.busy = true);
+            let result = backend.publish(action, cancel);
+            control.update(|s| {
+                s.snapshot.busy = false;
+                s.snapshot.report_error = result.err();
+            });
+            result.map_or_else(Reply::Failed, |_| Reply::Completed)
+        }
+        Action::Sync | Action::Refresh if control.snapshot().phase == Phase::Ready => synchronize(
             control,
             backend,
             Wake {
@@ -666,7 +687,7 @@ fn execute(
             },
             cancel,
         ),
-        Action::Sync => Reply::Paused,
+        Action::Sync | Action::Refresh => Reply::Paused,
         Action::Pause if control.snapshot().phase == Phase::Paused => Reply::Unchanged,
         Action::Pause => {
             control.update(|state| {
@@ -736,7 +757,36 @@ fn synchronize(
         return Reply::Failed(Issue::Cancelled);
     }
     control.update(|state| state.snapshot.busy = true);
-    let report = backend.sync(wake, cancel);
+    let mut report = backend.sync(wake, cancel);
+    // A manual caller needs a terminal receipt, not a first-batch acknowledgement.
+    if wake.manual {
+        let deadline = Instant::now() + Duration::from_secs(55);
+        for _ in 1..1024 {
+            if !report.more
+                || report.error.is_some()
+                || cancel.requested()
+                || Instant::now() >= deadline
+            {
+                break;
+            }
+            report = backend.sync(
+                Wake {
+                    continuation: true,
+                    ..Wake::default()
+                },
+                cancel,
+            );
+        }
+    }
+    let publication = if !report.more
+        && !cancel.requested()
+        && matches!(report.error, None | Some(Issue::Source))
+    {
+        Some(backend.publish(Action::Refresh, cancel))
+    } else {
+        None
+    };
+
     control.update(|state| {
         let snapshot = &mut state.snapshot;
         snapshot.busy = false;
@@ -762,6 +812,9 @@ fn synchronize(
         snapshot.pending = report.pending;
         snapshot.live = report.live;
         snapshot.error = report.error;
+        if let Some(result) = publication {
+            snapshot.report_error = result.err();
+        }
         if report.more {
             state.post(Wake {
                 continuation: true,
@@ -769,10 +822,79 @@ fn synchronize(
             });
         }
     });
+    if let Some(Err(issue)) = publication {
+        return Reply::Failed(issue);
+    }
+    if cancel.requested() {
+        return Reply::Failed(Issue::Cancelled);
+    }
+    if wake.manual && report.more {
+        return Reply::Busy;
+    }
     match report.error {
+        Some(Issue::Source) if report.coverage == Coverage::Unavailable => Reply::Partial,
+        Some(issue) if wake.manual => Reply::Failed(issue),
         Some(issue) if report.committed.is_none() => Reply::Failed(issue),
         Some(_) => Reply::Partial,
         None if report.coverage != Coverage::Complete || report.more => Reply::Partial,
         None => Reply::Completed,
+    }
+}
+
+/// The client that requested a default launch is the sole browser owner.
+#[cfg(windows)]
+pub(crate) fn short(
+    parent: &std::path::Path,
+    rebuild: bool,
+    source: Option<std::path::PathBuf>,
+) -> Result<(), Issue> {
+    use instance::{Claim, Request, Response, Scope};
+    use scheduler::{WindowsBackend, request_id};
+    let scope = Scope::open(parent).map_err(|_| Issue::Access)?;
+    match scope.claim().map_err(|_| Issue::Access)? {
+        Claim::Owner(_owner) => {
+            let mut backend = WindowsBackend::new(parent.to_owned(), source).with_reports();
+            let cancel = Cancel(AtomicBool::new(false));
+            if rebuild {
+                return backend.publish(Action::Rebuild, &cancel);
+            }
+            backend.initialize(&cancel)?;
+            let control = Control::new(|| {});
+            backend.monitor(control.notices(), &cancel)?;
+            control.update(|s| s.snapshot.phase = Phase::Ready);
+            let result = execute(&control, &mut backend, Action::Refresh, &cancel);
+            backend.pause();
+            match result {
+                Reply::Completed | Reply::Partial => Ok(()),
+                Reply::Failed(e) => Err(e),
+                _ => Err(Issue::Busy),
+            }
+        }
+        Claim::Occupied => {
+            let id = request_id()?;
+            let (mut request, poll) = if rebuild {
+                (Request::Rebuild, Request::RebuildReceipt)
+            } else {
+                (Request::Refresh, Request::RefreshReceipt)
+            };
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                let reply = scope
+                    .forward(request, id, Duration::from_secs(4))
+                    .map_err(|_| Issue::Busy)?;
+                match reply {
+                    Response::Completed | Response::Partial => return Ok(()),
+                    Response::PublicationFailed => return Err(Issue::Publication),
+                    Response::DataFailed => return Err(Issue::ReportData),
+                    Response::Paused => return Err(Issue::Paused),
+                    Response::Accepted if Instant::now() < deadline => {
+                        request = poll;
+                        thread::sleep(Duration::from_millis(75));
+                    }
+                    Response::Failed => return Err(Issue::Storage),
+                    _ => return Err(Issue::Busy),
+                }
+            }
+        }
     }
 }

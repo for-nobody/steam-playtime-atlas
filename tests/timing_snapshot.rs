@@ -10,7 +10,13 @@ pub mod collection;
 mod storage;
 #[path = "../src/timing/mod.rs"]
 mod timing;
-pub use steam_playtime_atlas::lifecycle;
+pub use steam_playtime_atlas::{lifecycle, resident};
+#[path = "../src/report/mod.rs"]
+mod report;
+#[path = "support/report_cases.rs"]
+mod report_cases;
+#[path = "support/report_fixture.rs"]
+mod report_fixture;
 pub(crate) use storage::{domain, schema};
 pub(crate) use timing::clock;
 #[path = "support/sandbox.rs"]

@@ -1,6 +1,8 @@
 # Steam Playtime Atlas
 
-A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite storage. Standalone HTML reports are planned for M7.
+A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite storage. M7 adds a private, self-contained HTML report.
+
+**M7 is archived with 87 checks passed and 13 blocked.** The Windows VM passed 397 tests in each build profile on the final ordinary run. Full network isolation, independent monitoring, a second clean VM and some desktop checks remain unverified. [Windows results](docs/design/M7/VM_RESULTS.md) · [Open checks and archive](docs/tasks/README.md) · [M8 handoff](docs/tasks/complete_tasks/M7K_WINDOWS_VM_ACCEPTANCE.md)
 
 **M6 Windows tray work is archived.** Run `PlaytimeAtlas.exe --tray` to start resident collection. The final host regression passed 371 tests in each of Debug and Release. Of 73 acceptance checks, 64 passed and 9 remain blocked. [Acceptance status](docs/tasks/README.md) · [Windows results and M7 handoff](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md)
 
@@ -120,6 +122,10 @@ Open the notification-area menu to sync, pause, resume or exit. Resuming reads t
 
 The application uses a local named pipe for instance commands. `scripts/verify-m6.ps1` runs the automated suite on an isolated Windows host with offline dependencies. `-PauseForMonitor` adds a checkpoint for an independent observer. VM testing has ended. The remaining gaps cover a non-Windows build, account and session isolation, sign-in and startup policy, menu actions during a busy sync, and resource measurements. [Desktop tests and resource measurements](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md#资源记录表)
 
+## Check the offline report on Windows
+
+Use a disposable Windows account and a prepared offline toolchain. Run `scripts/verify-m7.ps1` from any directory, then `scripts/test-m7-driver.ps1` for negative controls. The browser tests require Node, Playwright and Chrome or Edge. The [VM guide](docs/design/M7/VM_HANDOFF.md) covers candidate verification, the monitor checkpoint and the evidence returned for each case.
+
 ## Command-line behavior
 
 Pass at most one exact, lowercase option. The table describes the current exit codes and redirected output. Update the matching tests when a mode becomes operational.
@@ -133,11 +139,15 @@ Pass at most one exact, lowercase option. The table describes the current exit c
 | Execution failure | 1 | `EXECUTION_FAILED` on stderr |
 | Unknown, repeated, combined or extra arguments, including an empty string | 2 | `INVALID_ARGUMENT` on stderr |
 | `--tray`, or no arguments with the resident preference enabled | 0 | The first instance stays in the tray until safe exit. A later instance exits on confirmation. |
-| No arguments with the resident preference off, `--once`, `--dashboard` or `--report` | 3 | `NOT_IMPLEMENTED` on stderr |
+| No arguments with resident preference off | 0 | Sync, refresh, open the local report once, then exit |
+| `--once` | 0 | Sync and refresh silently, regardless of resident preference |
+| `--report` | 0 | Rebuild from an existing readable store without checking Steam or opening a browser |
+| Report, browser or writer error | 1 | `REPORT_DATA_FAILED`, `REPORT_PUBLISH_FAILED`, `BROWSER_FAILED`, `WRITER_BUSY` or `SYNC_PAUSED` |
+| `--dashboard` | 3 | `NOT_IMPLEMENTED` on stderr |
 
 Run `& .\target\release\PlaytimeAtlas.exe --verify | Out-Host` to check the existing database under the current user's `%LOCALAPPDATA%\SteamPlaytimeAtlas`. The check does not initialize or repair the database, read Steam, or generate a report. Exit code 0 confirms consistency of the checked database. Steam log coverage is outside this check.
 
-M7 will add the default one-time sync and report flow, silent `--once` and report regeneration. M8 will add local editing.
+Open `%LOCALAPPDATA%\SteamPlaytimeAtlas\Dashboard.html` in a modern browser. The tray can open the report, show pending sessions or rebuild it while paused. A missing source can still yield a usable report marked unavailable. Check coverage and the cutoff in the footer. Rebuilds without live evidence leave open sessions pending. Gaps in historical offset evidence stay unallocated. If publication fails, keep the last complete report, release any file lock and retry with `--report`. A browser launch failure leaves the file available. An open tab or copied file remains a snapshot. Reload the original to see later changes.
 
 ## What counts as playtime?
 
@@ -145,16 +155,16 @@ Suppose XXGame runs from 20:00 to 23:00 and another game runs from 21:00 to 22:0
 
 The timing engine pairs available Steam observations into sessions, preserves short runs and flags missing or conflicting boundaries for review. It reads the effective revision and unions reliable, included intervals per game and across games. Short-session display filters leave the totals intact. Archived endpoints keep their original time evidence. Daily allocation requires historical local-date evidence across the contributing interval. An interval with reliable UTC and uncertain local dates contributes to the overall total and appears separately as unallocated time. Loading screens, idle time and time in the background count toward runtime.
 
-## Planned workflow
+## Offline workflow
 
 - **Run once** to reconcile Steam’s current and rotated logs with local history, refresh the report and exit.
 - **Stay in the Windows tray** to follow log changes and capture process exits without a permanent application window.
-- **Open `Dashboard.html`** in a browser to explore a self-contained, offline snapshot. Start a local editing session from the tray to confirm a recovery, correct a time or undo a change.
+- **Open `Dashboard.html`** in a browser to explore a self-contained, offline snapshot. Use the overview, calendar, session records and appearance tabs. Revision history is read-only.
 - **Keep the original record.** A correction adds a version with the previous and new values, the time of the change and an optional reason. Later scans leave that decision intact.
 
 ## Data stays on the PC
 
-The application will make no Internet or LAN requests. Editing uses a short-lived service bound to `127.0.0.1`. The collector reads Steam and Windows records in place and keeps structured session data without archiving the source logs.
+The offline report needs no network access. M7 has no editing service. The collector reads Steam and Windows records in place and keeps structured session data without archiving the source logs.
 
 > **The HTML report contains readable personal history.** Database encryption does not protect this file. Keep reports, keys, databases and real logs out of public repositories.
 
@@ -182,7 +192,7 @@ M3C 已通过首版库结构、兼容性和最小留存验收。断网客体通�
 
 [立项与文档索引](docs/initial_need/00_PROJECT_PROPOSAL.md) · [产品需求](docs/initial_need/01_PRODUCT_REQUIREMENTS.md) · [架构与运行方式](docs/initial_need/02_SYSTEM_ARCHITECTURE.md) · [虚拟机验收计划](docs/initial_need/07_ACCEPTANCE_CRITERIA.md)
 
-M4 已实现双日志场次配对、加密归档、按生效修订计时和按当地日期分配。每款游戏和全局分别取可靠区间的并集，隐藏短场次仍保留原始记录与计入时长。档案保留端点依据。UTC 可靠但缺少全段当地日期依据的时长仍计入总量，同时单列未分配。M6 已接通托盘同步，默认一次同步和报告入口由 M7 接入。
+M4 已实现双日志场次配对、加密归档、按生效修订计时和按当地日期分配。每款游戏和全局分别取可靠区间的并集，隐藏短场次仍保留原始记录与计入时长。档案保留端点依据。UTC 可靠但缺少全段当地日期依据的时长仍计入总量，同时单列未分配。M6 已接通托盘同步，M7 接通按需刷新和报告入口。
 
 沿用上面的离线工具与空目标目录，在 Windows 11 x64 虚拟机内用普通账户断网运行 `& .\scripts\verify-m4.ps1`，检查 `$LASTEXITCODE`。第二轮在无外部路由的隔离网络运行 `& .\scripts\verify-m4.ps1 -PauseForMonitor`，暂停时启动独立观察器，并检查 `$LASTEXITCODE`。脚本在 Debug 和 Release 运行 M1–M3 及八个计时目标，三条 G01 精确回归独立计数。M4 已通过 Windows 11 x64 虚拟机验收。断网续跑、隔离监测和恢复验证均已完成。[M4 验收条件与记录](docs/tasks/complete_tasks/M4I_WINDOWS_VM_ACCEPTANCE.md)
 
@@ -199,9 +209,17 @@ $LASTEXITCODE
 
 **M6 已归档，虚拟机验收结束。** 宿主 Debug 和 Release 各通过 371 项。73 项验收中 64 项通过、9 项阻塞。跨平台编译、账户与会话隔离、登录和外部启动策略、同步繁忙时的菜单操作及部分资源测量仍有证据缺口。
 
-使用 `PlaytimeAtlas.exe --tray` 启动常驻，继续支持版本查询和只读核验。托盘提供立即同步、暂停、继续补读和安全退出。暂停仅持续到本次继续或退出，继续会补读仍保留的两份日志。首次显式启动可在当前用户的专属数据根建立加密库。无参数默认常驻和登录自启是两个独立开关，默认都关闭。单实例用本机命名管道确认，普通采集无需管理员权限。报告和编辑入口由 M7–M8 接入。
+**M7 已归档，87 项通过、13 项阻塞。** Windows 客体普通模式复测 Debug 和 Release 各通过 397 项。正式断网、独立监测、第二台干净客体、部分桌面操作及回收仍缺证据。[回执核对与复测记录](docs/design/M7/VM_RESULTS.md) · [M8 接口交接](docs/tasks/complete_tasks/M7K_WINDOWS_VM_ACCEPTANCE.md)
 
-准备离线依赖后，可在隔离的 Windows 环境运行 `scripts/verify-m6.ps1`。M7 将接入默认一次同步、`--once` 和 `--report`。当前版本在默认常驻关闭时无参数启动会退出 3。显式指定 `--once`、`--report` 或 `--dashboard` 也会退出 3。[任务状态](docs/tasks/README.md) · [Windows 实测与 M7 交接](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md)
+使用 `PlaytimeAtlas.exe --tray` 启动常驻，继续支持版本查询和只读核验。托盘提供立即同步、暂停、继续补读和安全退出。暂停仅持续到本次继续或退出，继续会补读仍保留的两份日志。首次显式启动可在当前用户的专属数据根建立加密库。无参数默认常驻和登录自启是两个独立开关，默认都关闭。单实例用本机命名管道确认，普通采集无需管理员权限。可查看离线报告、定位待确认场次，暂停期间仍可仅重建。
+
+默认常驻关闭时双击会同步、刷新并打开一次默认浏览器后退出。`--once` 始终静默同步并刷新。已有托盘时由其串行处理，暂停中拒绝同步。`--report` 仅从已有库强制重建，不发现 Steam、不推进游标、不打开浏览器。`--dashboard` 留给 M8。成功退出 0，执行失败 1，参数错误 2，未实现 3。
+
+直接打开 `%LOCALAPPDATA%\SteamPlaytimeAtlas\Dashboard.html` 可查看概览、活动日历、场次与只读修订史，并调整外观。无来源也可生成标为来源不可用的快照。请查看页尾截止时间和覆盖说明。仅重建缺少本轮存活证据时显示待核对，缺少连续当地日期依据的时长单列未分配。报告发布失败时旧页可能滞后，解除占用后用 `--report` 重建。浏览器启动失败可手动打开文件。
+
+在独立测试账户用 `scripts/verify-m7.ps1` 检查 Debug、Release、离线报告与真实浏览器，用 `scripts/test-m7-driver.ps1` 复测失败传播。独立监测和另一台干净客体的步骤见[验收引导](docs/design/M7/VM_HANDOFF.md)。
+
+**报告包含明文私人历史。** 复制件不会随原库更新，已打开的原页需要重新加载。请勿公开或提交报告、日志、库和密钥。[任务状态](docs/tasks/README.md) · [Windows 实测与 M7 交接](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md)
 
 ## Project status and license
 

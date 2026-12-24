@@ -7,7 +7,9 @@ param(
     [ValidateRange(1, 3600)][int]$BuildTimeoutSeconds = 180,
     [switch]$IncludeTiming,
     [switch]$IncludeRecovery,
-    [switch]$IncludeResident
+    [switch]$IncludeResident,
+    [switch]$IncludeReport,
+    [ValidateSet('target','empty','browser','assertion','cleanup','timeout')][string]$ProbeFailure
 )
 
 # Keep all emitted text independent of native diagnostics, user paths and registry data.
@@ -29,7 +31,7 @@ $m3Targets = [ordered]@{
     storage_state=10; storage_writer=11; storage_recovery=9; storage_verify=9
 }
 $m4Targets = [ordered]@{
-    timing_clock=10; timing_sessions=10; timing_commit=11; timing_snapshot=10
+    timing_clock=10; timing_sessions=10; timing_commit=11; timing_snapshot=33
     timing_union=10; timing_days=10; timing_pipeline=11; timing_reference=11
 }
 $m5Targets = [ordered]@{
@@ -38,8 +40,9 @@ $m5Targets = [ordered]@{
 }
 $m6Targets = [ordered]@{
     resident_host=7; resident_instance=9; resident_watcher=5; resident_recovery=5
-    resident_scheduler=5; resident_tray=6; resident_settings=7; resident_product=9
+    resident_scheduler=5; resident_tray=6; resident_settings=7; resident_product=12
 }
+if ($IncludeReport) { $IncludeResident = $true }
 if ($IncludeResident) { $IncludeRecovery = $true }
 if ($IncludeRecovery) { $IncludeTiming = $true }
 if ($IncludeTiming) { $IncludeStorage = $true }
@@ -86,8 +89,8 @@ function Invoke-Check([string]$Name, [scriptblock]$Action) {
 # Arguments below are fixed switches or synthetic ASCII tokens. FileName and
 # WorkingDirectory are separate fields so a checkout path may contain spaces.
 function Invoke-Program(
-    [string]$File, [string]$Arguments, [int]$Seconds = 180, [switch]$Isolated,
-    [string]$DeployedProduct
+    [string]$File, [string]$Arguments, [int]$Seconds = 180, [switch]$Isolated, [switch]$RejectDiscovery,
+    [string]$DeployedProduct, [string]$ExportDir, [string]$BrowserData
 ) {
     $process = [Diagnostics.Process]::new()
     $start = $process.StartInfo
@@ -102,10 +105,18 @@ function Invoke-Program(
     $start.StandardErrorEncoding = [Text.Encoding]::UTF8
     $start.EnvironmentVariables['CARGO_NET_OFFLINE'] = 'true'
     $start.EnvironmentVariables['CARGO_TERM_COLOR'] = 'never'
+    if ($File -eq $tools['cargo'] -and $Arguments.Contains('--release') -and $env:ATLAS_RELEASE_TARGET_DIR) {
+        $start.EnvironmentVariables['CARGO_TARGET_DIR']=$env:ATLAS_RELEASE_TARGET_DIR
+    }
     if ($Isolated) {
         Assert-Result ($null -ne $workspace) 'isolation-unavailable'
         $start.WorkingDirectory = Join-Path $workspace 'work'
         $start.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $workspace 'data'
+        if ($RejectDiscovery) {
+            $absent = Join-Path $workspace 'absent'
+            Assert-Result (-not (Test-Path -LiteralPath $absent)) 'guarded-root-required'
+            $start.EnvironmentVariables['LOCALAPPDATA'] = $absent
+        }
         $start.EnvironmentVariables['TEMP'] = Join-Path $workspace 'temp'
         $start.EnvironmentVariables['TMP'] = Join-Path $workspace 'temp'
         $start.EnvironmentVariables.Remove('ATLAS_TEST_CHILD_CASE')
@@ -116,8 +127,14 @@ function Invoke-Program(
                 $start.EnvironmentVariables.Remove($name)
             }
         }
-        foreach ($name in 'ATLAS_M6_INSTANCE_TEST','ATLAS_M6_PRODUCT_TEST') {
+        foreach ($name in 'ATLAS_TEST_INTERRUPT','ATLAS_TEST_STAGE','ATLAS_TEST_HTML','ATLAS_TEST_REPORTS','ATLAS_M6_INSTANCE_TEST','ATLAS_M6_PRODUCT_TEST') {
             $start.EnvironmentVariables.Remove($name)
+        }
+        if ($BrowserData) { $start.EnvironmentVariables['LOCALAPPDATA']=$BrowserData }
+        if ($ExportDir) {
+            $start.EnvironmentVariables['TEMP']=$ExportDir
+            $start.EnvironmentVariables['TMP']=$ExportDir
+            $start.EnvironmentVariables['ATLAS_TEST_HTML']=$ExportDir
         }
         if ($DeployedProduct) {
             $start.EnvironmentVariables['ATLAS_TEST_VERIFY_PRODUCT'] = $DeployedProduct
@@ -251,6 +268,11 @@ function Test-Target([string]$Key, [int]$Minimum) {
     $filtered = [int]$counts[4].Value
     Write-Host "TEST $Key exit=$($test.Code) passed=$passed failed=$failed ignored=$ignored filtered=$filtered"
     $executed[$Key] = $passed + $failed
+    if ($IncludeReport) {
+        $names=[regex]::Matches($test.Out,'(?m)^test ([A-Za-z0-9_:]+) \.\.\. ok\r?$')
+        foreach ($entry in $names) { $null=$distinctTests.Add($entry.Groups[1].Value) }
+        Assert-Result ($names.Count -eq $passed) 'unparsed-test-names'
+    }
     foreach ($failure in [regex]::Matches($test.Out, '(?m)^test ([A-Za-z_][A-Za-z0-9_:]*) \.\.\. FAILED\r?$')) {
         Write-Host "TEST-FAILURE $Key name=$($failure.Groups[1].Value)"
     }
@@ -465,9 +487,53 @@ function Test-Deployment {
     Test-Workspace
 }
 
+
+
+function Test-ReportGroup([string]$Case, [int]$Count, [string]$ExportDir = '') {
+    $key='release/timing_snapshot'
+    $result=Invoke-Program $builds[$key] "$Case --show-output --test-threads=1" 240 -Isolated -ExportDir $ExportDir
+    Write-Host "REPORT case=$Case exit=$($result.Code) ms=$($result.Ms) peak=$($result.Peak) handles=$($result.Handles)"
+    Assert-ReportResult $result $Count $executed[$key]
+    Assert-Result (($result.Out+$result.Err) -cnotmatch 'PRIVATE-|QQQQQQQQ|sample-[a-f0-9]{16}') 'report-private-output'
+    foreach ($line in [regex]::Matches($result.Out,'(?m)^(?:Q01|T22) [a-z0-9_= ]+\r?$')) {Write-Host $line.Value.Trim()}
+    Write-Host "REPORT passed=$Count failed=0 ignored=0 filtered=$($executed[$key]-$Count)"
+    Test-Workspace
+}
+
+function Test-ReportBrowser([string]$Evidence) {
+    $node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $browserData=Join-Path $Evidence 'browser-local'
+    $null=New-Item -ItemType Directory -Path $browserData
+    try {
+    foreach ($script in 'analytics','browser') {
+        $file=Join-Path $root "tests\report\$script.cjs"
+        $result=Invoke-Program $node ('"'+$file+'" "'+$Evidence+'" audit') 180 -Isolated -BrowserData $browserData
+        Write-Host "REPORT $script exit=$($result.Code) ms=$($result.Ms) peak=$($result.Peak) handles=$($result.Handles)"
+        Assert-NodeResult $result $script
+        Assert-Result (($result.Out+$result.Err) -cnotmatch 'PRIVATE-|QQQQQQQQ|sample-[a-f0-9]{16}') 'report-private-output'
+        if ($script -eq 'browser') {
+            Assert-Result ($result.Out.Contains('external requests / script errors 0') -and $result.Out.Contains('S321 +465/+255/-1') -and $result.Out.Contains('T22 first_ms=')) 'missing-browser-result'
+        } else { Assert-Result $result.Out.Contains('84') 'missing-analytics' }
+        Write-Host $result.Out.Trim()
+    }
+    } finally {
+        # Chrome can ask Windows to create this empty cache hierarchy even
+        # with an ephemeral profile. Reject links and never remove unknown files.
+        $folders=@($browserData, "$browserData\Microsoft", "$browserData\Microsoft\Windows", "$browserData\Microsoft\Windows\Caches")
+        foreach ($dir in $folders) {
+            if (![IO.Directory]::Exists($dir)) { break }
+            Assert-Result (([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'browser-path-redirect'
+        }
+        for ($i=$folders.Count-1; $i -ge 0; $i--) {
+            if ([IO.Directory]::Exists($folders[$i])) { [IO.Directory]::Delete($folders[$i]) }
+        }
+    }
+    Test-Workspace
+}
+
 function Test-Entry([string]$Label, [string]$Arguments, [int]$Code, [string]$AcceptedOut = '', [string]$AcceptedErr = '') {
     Assert-Result ($builds.ContainsKey('product/PlaytimeAtlas')) 'missing-release'
-    $result = Invoke-Program $builds['product/PlaytimeAtlas'] $Arguments 10 -Isolated
+    $result = Invoke-Program $builds['product/PlaytimeAtlas'] $Arguments 10 -Isolated -RejectDiscovery:($Arguments -in @('','--once','--tray'))
     $out = ''
     $err = ''
     if ($Label -ceq 'version') { $out = "PlaytimeAtlas $version" + [char]10 }
@@ -480,6 +546,63 @@ function Test-Entry([string]$Label, [string]$Arguments, [int]$Code, [string]$Acc
     Assert-Result ($result.Code -eq $Code) "exit-expected-$Code"
     Assert-Result ($result.Out -ceq $out -and $result.Err -ceq $err) 'output-mismatch'
     Test-Workspace
+}
+
+function Assert-NodeResult($Result,$Name) { Assert-Result ($Result.Code -eq 0 -and !$Result.Err) "node-$Name" }
+function Assert-ReportResult($result,[int]$Count,[int]$Discovered) {
+    $rows=[regex]::Matches($result.Out,'(?m)^test result: ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured; (\d+) filtered out;')
+
+    Assert-Result ($result.Code -eq 0 -and $rows.Count -eq 1 -and [int]$rows[0].Groups[1].Value -eq $Count -and
+        [int]$rows[0].Groups[2].Value -eq ($Discovered-$Count)) 'report-group-count'
+}
+
+# Only exercise the verifier. Each fault must exit 1 for its own reason.
+if ($ProbeFailure) {
+    $node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $testDir=Join-Path ([IO.Path]::GetTempPath()) ('atlas-negative-'+[guid]::NewGuid().ToString('N'))
+    $null=New-Item -ItemType Directory -Path $testDir
+    $marker=Join-Path $testDir 'owned'
+    try {
+        Invoke-Check "negative/$ProbeFailure" {
+            switch ($ProbeFailure) {
+                'timeout' {
+                    $null=Invoke-Program $node '-e "setTimeout(()=>{},30000)"' 1
+                }
+                'cleanup' {
+                    [IO.File]::WriteAllText($marker,'owned')
+                    try { [IO.Directory]::Delete($testDir) }
+                    catch { Assert-Result $false 'cleanup-errors-1' }
+                }
+                'empty' {
+                    $arguments='test --offline --locked --test timing_snapshot m7_assert_no_such_case -- --exact'
+                    $r=Invoke-Program (Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source $arguments 180
+                    Assert-Result ($r.Code -eq 0 -and $r.Out.Contains('0 passed')) 'fault-setup'
+                    Assert-ReportResult $r 1 33
+                }
+                'browser' {
+                    $r=Invoke-Program $node '-e "require(''playwright'').chromium.launch({channel:''atlas-missing-browser''}).catch(()=>process.exit(77))"' 20
+                    Assert-Result ($r.Code -eq 77) 'fault-setup'
+                    Assert-NodeResult $r 'browser'
+                }
+                'assertion' {
+                    $r=Invoke-Program $node '-e "require(''node:assert/strict'').equal(1,2)"' 15
+                    Assert-Result ($r.Code -ne 0 -and $r.Err.Contains('AssertionError')) 'fault-setup'
+                    Assert-NodeResult $r 'analytics'
+                }
+                'target' {
+                    $r=Invoke-Program $node '-e "process.exit(73)"' 15
+                    Assert-Result ($r.Code -eq 73) 'fault-setup'
+                    Assert-ReportResult $r 1 33
+                }
+            }
+        }
+        Invoke-Check 'negative/subsequent-check' { Assert-Result $true 'unreachable' }
+    } finally {
+        if ([IO.File]::Exists($marker)) { [IO.File]::Delete($marker) }
+        [IO.Directory]::Delete($testDir)
+    }
+    if ($failures) { exit 1 }
+    exit 2
 }
 
 $lockHash = $null
@@ -546,6 +669,7 @@ try {
         if ($IncludeResident) {
             foreach ($name in $m6Targets.Keys) { $arguments += " --test $name" }
         }
+        if ($IncludeReport) { $arguments='test --locked --offline --release --all-targets --no-run' }
         Build-Targets 'release' $arguments $true
     }
     Invoke-Check 'build-release' {
@@ -584,12 +708,16 @@ try {
         $script:workspace = $dir
         Test-Workspace
     }
-    if ($PauseForMonitor) {
+    if ($failures) { throw 'preflight-failed' }
+    if ($PauseForMonitor -and $IncludeReport) {
+        Assert-Result ((Read-Host 'Start separate monitor. Type RECORDING when active') -ceq 'RECORDING') 'monitor-not-confirmed'
+    } elseif ($PauseForMonitor) {
         $null = Read-Host 'Build complete. Start the separate monitor now. Press Enter when it is recording'
     }
     foreach ($profile in 'debug', 'release') {
+        $distinctTests=[Collections.Generic.HashSet[string]]::new()
         foreach ($name in $required.Keys) {
-            if ($profile -eq 'release' -and ($name -eq 'PlaytimeAtlas' -or
+            if (!$IncludeReport -and $profile -eq 'release' -and ($name -eq 'PlaytimeAtlas' -or
                 (!$IncludeCollection -and $name -eq 'steam_playtime_atlas'))) { continue }
             $key = "$profile/$name"
             $minimum = $required[$name]
@@ -615,11 +743,12 @@ try {
                 $m5 = 0
                 foreach ($name in $m5Targets.Keys) { $m5 += [int]$executed["$profile/$name"] }
                 $unique = $m1 + $m2 + $m3 + $m4 + $m5 + [int]$executed["$profile/steam_playtime_atlas"]
-                Write-Host "SUMMARY profile=$profile m5Integration=$m5 unique=$unique"
+                Write-Host "SUMMARY profile=$profile m5Integration=$m5 executions=$unique"
                 if ($IncludeResident) {
                     $m6 = 0
                     foreach ($name in $m6Targets.Keys) { $m6 += [int]$executed["$profile/$name"] }
-                    Write-Host "SUMMARY profile=$profile m6Integration=$m6 unique=$($unique + $m6)"
+                    Write-Host "SUMMARY profile=$profile m6Integration=$m6 executions=$($unique + $m6)"
+                    if ($IncludeReport) { Write-Host "SUMMARY profile=$profile distinct_full_names=$($distinctTests.Count)" }
                 }
             }
         }
@@ -629,10 +758,27 @@ try {
     if ($IncludeTiming) { Invoke-Check 'm4/g01' { Test-TimingG01 } }
     if ($IncludeRecovery) { Invoke-Check 'm5/r02' { Test-RecoveryR02 } }
     if ($IncludeResident) { Invoke-Check 'm6/l01' { Test-ResidentL01 } }
-    Invoke-Check 'app/default' { Test-Entry 'default' '' 3 }
-    foreach ($mode in 'once','dashboard','report') {
-        Invoke-Check "app/$mode" { Test-Entry $mode "--$mode" 3 }
+    if ($IncludeReport) {
+        $batch='atlas-evidence-'+[guid]::NewGuid().ToString('N')
+        $evidence=Join-Path ([IO.Path]::GetTempPath()) $batch
+        Invoke-Check 'm7/evidence' {
+            $null=New-Item -ItemType Directory -Path $evidence
+            Write-Host "REPORT synthetic evidence in TEMP batch=$batch"
+        }
+        Invoke-Check 'm7/Q01' { Test-ReportGroup 'report_cases::stress::m7j_q01 --exact' 1 $evidence }
+        Invoke-Check 'm7/T22' { Test-ReportGroup 'report_cases::stress::m7j_t22 --exact' 1 $evidence }
+        Invoke-Check 'm7/P01' { Test-ReportGroup 'report_cases::publication::m7h_' 8 }
+        Invoke-Check 'm7/V01' { Test-ReportGroup 'report_fixture::m7c_single_document --exact' 1 $evidence }
+        Invoke-Check 'm7/T16' { Test-ReportGroup 'report_cases::m7f_documents --exact' 1 $evidence }
+        Invoke-Check 'm7/U01' { Test-ReportGroup 'report_cases::m7c_allowlist --exact' 1 $evidence }
+        Invoke-Check 'm7/browser' { Test-ReportBrowser $evidence }
     }
+    Invoke-Check 'app/default-protected' { Test-Entry 'default' '' 1 '' 'EXECUTION_FAILED' }
+    foreach ($mode in 'once','tray') {
+        Invoke-Check "app/$mode-protected" { Test-Entry $mode "--$mode" 1 '' 'EXECUTION_FAILED' }
+    }
+    Invoke-Check 'app/dashboard' { Test-Entry 'dashboard' '--dashboard' 3 }
+    Invoke-Check 'app/report-empty' { Test-Entry 'report' '--report' 1 '' 'REPORT_DATA_FAILED' }
     Invoke-Check 'app/verify-empty' { Test-Entry 'verify-empty' '--verify' 1 '' 'VERIFY_NOT_INITIALIZED' }
     Invoke-Check 'app/version' { Test-Entry 'version' '--version' 0 }
     Invoke-Check 'app/unknown' { Test-Entry 'unknown' '--test-host' 2 }

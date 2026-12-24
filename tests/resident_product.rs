@@ -8,6 +8,8 @@
 pub mod collection;
 #[path = "../src/recovery/mod.rs"]
 mod recovery;
+#[path = "../src/report/mod.rs"]
+mod report;
 #[path = "../src/resident.rs"]
 mod resident;
 #[path = "../src/storage/mod.rs"]
@@ -80,6 +82,9 @@ fn resident_test_process() -> io::Result<()> {
     let _ipc = owner.listen(control.clone()).unwrap();
     let mut backend = WindowsBackend::new(parent.to_path_buf(), Some(source));
     backend.fixed_offset = Some(600);
+    if std::env::var("ATLAS_TEST_REPORTS").as_deref() == Ok("yes") {
+        backend = backend.with_reports();
+    }
     let worker = Worker::spawn(control.clone(), backend)?;
     until(|| {
         control.snapshot().phase == Phase::Ready && control.snapshot().last_complete.is_some()
@@ -117,9 +122,13 @@ struct Driver {
 
 impl Driver {
     fn start(fixture: &vault::Fixture) -> io::Result<Self> {
+        Self::start_mode(fixture, false)
+    }
+    fn start_mode(fixture: &vault::Fixture, reports: bool) -> io::Result<Self> {
         let mut child = Command::new(std::env::current_exe()?)
             .args(["--exact", "resident_test_process", "--nocapture"])
             .env(CONTROL, "isolated")
+            .env("ATLAS_TEST_REPORTS", if reports { "yes" } else { "no" })
             .env("LOCALAPPDATA", fixture.parent())
             .current_dir(fixture.0.path("work")?)
             .stdin(Stdio::piped())
@@ -403,5 +412,174 @@ fn native_process_exit_wakes_the_worker_without_a_log_change() -> io::Result<()>
         "M6H PROCESS idle_s={} archived=1 new_observations=0 cursor_unchanged=1 reference_exit=1",
         idle.elapsed().as_secs()
     );
+    Ok(())
+}
+
+#[test]
+fn m7i_short_and_rebuild_are_isolated() -> io::Result<()> {
+    use report::publish::{NAME, open_with};
+    let mut f = vault::Fixture::new()?;
+    let parent = f.parent();
+    let target = lifecycle::data_directory(&parent).join(NAME);
+    let source = f.0.path("Steam Root")?;
+    let once = || resident::short(&parent, false, Some(source.clone())).unwrap();
+    let state = || {
+        Store::open_read_only(&parent)
+            .unwrap()
+            .state()
+            .unwrap()
+            .data_version
+    };
+    assert_eq!(
+        resident::short(&parent, true, None),
+        Err(resident::Issue::ReportData)
+    );
+    assert!(!target.parent().unwrap().exists());
+    f.0.write(P, b"")?;
+    f.0.write(C, START_1)?;
+    once();
+    let first = state();
+    once();
+    once();
+    assert_eq!(first, state());
+    f.0.append(C, &STOP_1[..38])?;
+    once();
+    assert_eq!(first, state());
+    f.0.append(C, &[&STOP_1[38..], REMOVE_1].concat())?;
+    let product = || {
+        Command::new(env!("CARGO_BIN_EXE_PlaytimeAtlas"))
+            .arg("--report")
+            .env("LOCALAPPDATA", &parent)
+            .current_dir(&parent)
+            .output()
+    };
+    let before = fs::read(&target)?;
+    let out = product()?;
+    assert!(out.status.success() && out.stdout.is_empty() && out.stderr.is_empty());
+    assert_eq!(state(), first);
+    assert_ne!(fs::read(&target)?, before);
+    once();
+    let second = state();
+    assert!(second > first);
+    f.0.rename(P, "Steam Root/logs/old.txt")?;
+    f.0.rename(C, P)?;
+    f.0.write(C, b"")?;
+    once();
+    let (_, counts) = Store::open_read_only(&parent)
+        .unwrap()
+        .resident_counts()
+        .unwrap();
+    assert_eq!(counts[0], 0);
+    let calls = std::cell::Cell::new(0);
+    assert_eq!(
+        open_with(&parent, true, |uri| {
+            assert!(uri.starts_with("file:///") && uri.ends_with("/Dashboard.html#pending"));
+            calls.set(calls.get() + 1);
+            false
+        }),
+        Err(resident::Issue::Browser)
+    );
+    assert_eq!(calls.get(), 1);
+    let old = fs::read(&target)?;
+    fs::write(
+        &target,
+        b"<!doctype html><!--PlaytimeAtlas format-1--><script>1</script>",
+    )?;
+    assert_eq!(
+        open_with(&parent, false, |_| panic!()),
+        Err(resident::Issue::Publication)
+    );
+    fs::write(&target, &old)?;
+    use rusqlite::hooks::{AuthContext, Authorization};
+    let mut store = Store::open_write(&parent).unwrap();
+    let db = store.test_connection();
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    db.execute_batch("PRAGMA user_version=2").unwrap();
+    drop(store);
+    let failure = product()?;
+    assert_eq!(failure.status.code(), Some(1));
+    assert_eq!(failure.stderr, b"REPORT_DATA_FAILED\n");
+    assert!(fs::read(&target)? == old);
+    fs::remove_file(target)?;
+    Ok(())
+}
+
+#[test]
+fn m7i_pipe_waits_for_publication_and_honors_pause() -> io::Result<()> {
+    use resident::Issue;
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut f = vault::Fixture::new()?;
+    f.0.write(P, b"")?;
+    f.0.write(C, &[START_1, STOP_1, REMOVE_1].concat())?;
+    let parent = f.parent();
+    let target = lifecycle::data_directory(&parent).join(report::publish::NAME);
+    let mut writer = Driver::start_mode(&f, true)?;
+    until(|| target.exists());
+    let request =
+        |rebuild| resident::short(&parent, rebuild, Some(f.0.path("Steam Root").unwrap()));
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&target)?;
+    assert_eq!(request(true), Err(Issue::Publication));
+    drop(lock);
+    request(true).unwrap();
+    request(false).unwrap();
+    writer.call("pause")?;
+    assert_eq!(request(false), Err(Issue::Paused));
+    request(true).unwrap();
+    let scope = Scope::open(&parent).unwrap();
+    let id = 400001;
+    assert_eq!(
+        scope.forward(Request::Rebuild, id, LIMIT),
+        Ok(Response::Accepted)
+    );
+    until(|| scope.forward(Request::RebuildReceipt, id, LIMIT) == Ok(Response::Completed));
+    let old = fs::read(&target)?;
+    assert_eq!(
+        scope.forward(Request::Rebuild, id, LIMIT),
+        Ok(Response::Completed)
+    );
+    assert_eq!(
+        scope.forward(Request::Refresh, id, LIMIT),
+        Ok(Response::Failed)
+    );
+    assert!(fs::read(&target)? == old);
+    drop(scope);
+    writer.stop()?;
+    fs::remove_file(target)?;
+    Ok(())
+}
+
+#[test]
+fn m7i_unavailable_and_single_log_recover() -> io::Result<()> {
+    let mut f = vault::Fixture::new()?;
+    let parent = f.parent();
+    let file = lifecycle::data_directory(&parent).join(report::publish::NAME);
+    let source = f.0.path("Steam Root")?;
+    let missing = source.join("absent");
+    let once = |dir: &Path| resident::short(&parent, false, Some(dir.to_owned())).unwrap();
+    let doc = || fs::read_to_string(&file).unwrap();
+    once(&missing);
+    assert!(doc().contains(r#""coverage":"Unavailable""#));
+    f.0.write(C, &[START_1, STOP_1, REMOVE_1].concat())?;
+    once(&source);
+    assert!(doc().contains(r#""coverage":"Partial""#));
+    let version = || {
+        Store::open_read_only(&parent)
+            .unwrap()
+            .state()
+            .unwrap()
+            .data_version
+    };
+    let before = version();
+    once(&missing);
+    assert_eq!(before, version());
+    assert!(doc().contains(r#""coverage":"Unavailable""#));
+    once(&source);
+    assert_eq!(version(), before);
+    assert!(!doc().contains(r#""state":"Formal""#));
+    fs::remove_file(file)?;
     Ok(())
 }

@@ -28,6 +28,9 @@ const AUTOSTART: usize = 6;
 const ABOUT: usize = 7;
 const EXIT: usize = 8;
 const REPAIR_AUTOSTART: usize = 9;
+const VIEW: usize = 10;
+const REBUILD: usize = 11;
+const PENDING: usize = 12;
 const SEPARATOR: u32 = 0x800;
 const GRAYED: u32 = 0x1;
 const CHECKED: u32 = 0x8;
@@ -341,6 +344,25 @@ impl Ui {
             },
         );
         menu.item(GRAYED, 0, &counts)?;
+        if let Some(error) = snapshot.report_error {
+            menu.item(
+                GRAYED,
+                0,
+                match error {
+                    Issue::Browser => "浏览器启动失败 · 请手动打开报告",
+                    Issue::ReportData => "报告读库失败 · 快照可能滞后",
+                    _ => "报告未刷新 · 快照可能滞后，请仅重建",
+                },
+            )?;
+        }
+        let available = if matches!(snapshot.phase, Phase::Ready | Phase::Paused) {
+            0
+        } else {
+            GRAYED
+        };
+        menu.item(available, VIEW, "查看离线报告")?;
+        menu.item(available, PENDING, "查看待确认场次")?;
+        menu.item(available, REBUILD, "仅重建离线报告")?;
         menu.item(SEPARATOR, 0, "")?;
         menu.item(
             if snapshot.phase == Phase::Ready {
@@ -407,7 +429,9 @@ impl Ui {
                 return;
             }
             (Phase::Stopping | Phase::Stopped, _) => return,
-            (Phase::Ready, SYNC) => Action::Sync,
+            (Phase::Ready, SYNC) => Action::Refresh,
+            (Phase::Ready | Phase::Paused, VIEW | PENDING) => Action::View(command == PENDING),
+            (Phase::Ready | Phase::Paused, REBUILD) => Action::Rebuild,
             (Phase::Ready, PAUSE) => Action::Pause,
             (Phase::Paused, RESUME) => Action::Resume,
             (_, PREFER_TRAY) if snapshot.settings.is_some() => {
@@ -461,6 +485,22 @@ impl Ui {
     }
 }
 
+pub(crate) fn open_report(parent: &Path, pending: bool) -> Result<(), Issue> {
+    crate::report::publish::open_with(parent, pending, |uri| {
+        // SAFETY: constant verb and a local, percent-encoded URI, no command line.
+        unsafe {
+            ShellExecuteW(
+                null_mut(),
+                wide("open").as_ptr(),
+                wide(uri).as_ptr(),
+                null(),
+                null(),
+                1,
+            ) as isize
+                > 32
+        }
+    })
+}
 pub(crate) fn status(snapshot: Snapshot) -> &'static str {
     match (
         snapshot.phase,

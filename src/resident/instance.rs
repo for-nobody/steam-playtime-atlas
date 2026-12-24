@@ -43,6 +43,10 @@ pub enum Issue {
 pub enum Request {
     ConfirmTray = 1,
     Sync = 2,
+    Refresh = 3,
+    Rebuild = 4,
+    RefreshReceipt = 5,
+    RebuildReceipt = 6,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,6 +60,8 @@ pub enum Response {
     Paused = 7,
     Stopping = 8,
     Failed = 9,
+    PublicationFailed = 10,
+    DataFailed = 11,
 }
 
 pub struct Scope {
@@ -318,6 +324,8 @@ impl Endpoint {
             7 => Ok(Response::Paused),
             8 => Ok(Response::Stopping),
             9 => Ok(Response::Failed),
+            10 => Ok(Response::PublicationFailed),
+            11 => Ok(Response::DataFailed),
             _ => Err(Issue::Protocol),
         }
     }
@@ -388,18 +396,32 @@ fn dispatch(
             Phase::Ready | Phase::Pausing | Phase::Paused | Phase::Resuming
         );
     let response = match kind {
-        1 | 2 if matches!(snapshot.phase, Phase::Stopping | Phase::Stopped) => Response::Stopping,
-        1 | 2 if !ready => Response::Pending,
+        1..=6 if matches!(snapshot.phase, Phase::Stopping | Phase::Stopped) => Response::Stopping,
+        1..=6 if !ready => Response::Pending,
         1 => Response::Ready,
-        2 => match control.submit(id, Action::Sync) {
-            Reply::Accepted => Response::Accepted,
-            Reply::Completed | Reply::Unchanged => Response::Completed,
-            Reply::Partial => Response::Partial,
-            Reply::Busy => Response::Busy,
-            Reply::Paused => Response::Paused,
-            Reply::Stopping => Response::Stopping,
-            Reply::Conflict | Reply::Failed(_) => Response::Failed,
-        },
+        2..=6 => {
+            let action = match kind {
+                2 => Action::Sync,
+                3 | 5 => Action::Refresh,
+                _ => Action::Rebuild,
+            };
+            let reply = if kind >= 5 {
+                control.reply(id, action).unwrap_or(Reply::Conflict)
+            } else {
+                control.submit(id, action)
+            };
+            match reply {
+                Reply::Accepted => Response::Accepted,
+                Reply::Completed | Reply::Unchanged => Response::Completed,
+                Reply::Partial => Response::Partial,
+                Reply::Busy => Response::Busy,
+                Reply::Paused => Response::Paused,
+                Reply::Stopping => Response::Stopping,
+                Reply::Failed(super::Issue::Publication) => Response::PublicationFailed,
+                Reply::Failed(super::Issue::ReportData) => Response::DataFailed,
+                Reply::Conflict | Reply::Failed(_) => Response::Failed,
+            }
+        }
         _ => return Err(Issue::Protocol),
     };
     Ok((response, id))

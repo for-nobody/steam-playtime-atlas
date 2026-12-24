@@ -8,6 +8,12 @@ pub mod lifecycle;
     reason = "Recovery is exercised by internal library and test hosts"
 )]
 mod recovery;
+#[cfg(windows)]
+#[allow(
+    dead_code,
+    reason = "Report module also exposes controlled test-host entry points"
+)]
+mod report;
 pub mod resident;
 #[cfg(windows)]
 #[allow(
