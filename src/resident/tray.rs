@@ -31,6 +31,8 @@ const REPAIR_AUTOSTART: usize = 9;
 const VIEW: usize = 10;
 const REBUILD: usize = 11;
 const PENDING: usize = 12;
+const EDIT: usize = 13;
+const CLOSE_EDITORS: usize = 14;
 const SEPARATOR: u32 = 0x800;
 const GRAYED: u32 = 0x1;
 const CHECKED: u32 = 0x8;
@@ -349,7 +351,8 @@ impl Ui {
                 GRAYED,
                 0,
                 match error {
-                    Issue::Browser => "浏览器启动失败 · 请手动打开报告",
+                    Issue::Browser => "浏览器启动失败 · 请重试",
+                    Issue::Busy => "本机编辑繁忙，请稍后重试",
                     Issue::ReportData => "报告读库失败 · 快照可能滞后",
                     _ => "报告未刷新 · 快照可能滞后，请仅重建",
                 },
@@ -363,6 +366,8 @@ impl Ui {
         menu.item(available, VIEW, "查看离线报告")?;
         menu.item(available, PENDING, "查看待确认场次")?;
         menu.item(available, REBUILD, "仅重建离线报告")?;
+        menu.item(available, EDIT, "打开本机编辑")?;
+        menu.item(0, CLOSE_EDITORS, "结束全部编辑")?;
         menu.item(SEPARATOR, 0, "")?;
         menu.item(
             if snapshot.phase == Phase::Ready {
@@ -432,6 +437,11 @@ impl Ui {
             (Phase::Ready, SYNC) => Action::Refresh,
             (Phase::Ready | Phase::Paused, VIEW | PENDING) => Action::View(command == PENDING),
             (Phase::Ready | Phase::Paused, REBUILD) => Action::Rebuild,
+            (Phase::Ready | Phase::Paused, EDIT) => Action::OpenEditor,
+            (_, CLOSE_EDITORS) => {
+                self.control.end_editing();
+                return;
+            }
             (Phase::Ready, PAUSE) => Action::Pause,
             (Phase::Paused, RESUME) => Action::Resume,
             (_, PREFER_TRAY) if snapshot.settings.is_some() => {
@@ -486,20 +496,21 @@ impl Ui {
 }
 
 pub(crate) fn open_report(parent: &Path, pending: bool) -> Result<(), Issue> {
-    crate::report::publish::open_with(parent, pending, |uri| {
-        // SAFETY: constant verb and a local, percent-encoded URI, no command line.
-        unsafe {
-            ShellExecuteW(
-                null_mut(),
-                wide("open").as_ptr(),
-                wide(uri).as_ptr(),
-                null(),
-                null(),
-                1,
-            ) as isize
-                > 32
-        }
-    })
+    crate::report::publish::open_with(parent, pending, open_uri)
+}
+pub(super) fn open_uri(uri: &str) -> bool {
+    // SAFETY: constant verb and a publisher or listener generated URI, no shell arguments.
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(uri).as_ptr(),
+            null(),
+            null(),
+            1,
+        ) as isize
+            > 32
+    }
 }
 pub(crate) fn status(snapshot: Snapshot) -> &'static str {
     match (

@@ -47,6 +47,8 @@ pub enum Request {
     Rebuild = 4,
     RefreshReceipt = 5,
     RebuildReceipt = 6,
+    OpenEditor = 7,
+    EditorReceipt = 8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,6 +64,7 @@ pub enum Response {
     Failed = 9,
     PublicationFailed = 10,
     DataFailed = 11,
+    BrowserFailed = 12,
 }
 
 pub struct Scope {
@@ -326,6 +329,7 @@ impl Endpoint {
             9 => Ok(Response::Failed),
             10 => Ok(Response::PublicationFailed),
             11 => Ok(Response::DataFailed),
+            12 => Ok(Response::BrowserFailed),
             _ => Err(Issue::Protocol),
         }
     }
@@ -390,22 +394,23 @@ fn dispatch(
     }
     let (kind, id) = decode(&bytes).ok_or(Issue::Protocol)?;
     let snapshot = control.snapshot();
-    let ready = snapshot.icon
+    let ready = (snapshot.icon || matches!(kind, 7 | 8))
         && matches!(
             snapshot.phase,
             Phase::Ready | Phase::Pausing | Phase::Paused | Phase::Resuming
         );
     let response = match kind {
-        1..=6 if matches!(snapshot.phase, Phase::Stopping | Phase::Stopped) => Response::Stopping,
-        1..=6 if !ready => Response::Pending,
+        1..=8 if matches!(snapshot.phase, Phase::Stopping | Phase::Stopped) => Response::Stopping,
+        1..=8 if !ready => Response::Pending,
         1 => Response::Ready,
-        2..=6 => {
+        2..=8 => {
             let action = match kind {
                 2 => Action::Sync,
                 3 | 5 => Action::Refresh,
-                _ => Action::Rebuild,
+                4 | 6 => Action::Rebuild,
+                _ => Action::OpenEditor,
             };
-            let reply = if kind >= 5 {
+            let reply = if matches!(kind, 5 | 6 | 8) {
                 control.reply(id, action).unwrap_or(Reply::Conflict)
             } else {
                 control.submit(id, action)
@@ -419,6 +424,8 @@ fn dispatch(
                 Reply::Stopping => Response::Stopping,
                 Reply::Failed(super::Issue::Publication) => Response::PublicationFailed,
                 Reply::Failed(super::Issue::ReportData) => Response::DataFailed,
+                Reply::Failed(super::Issue::Browser) => Response::BrowserFailed,
+                Reply::Failed(super::Issue::Busy) => Response::Busy,
                 Reply::Conflict | Reply::Failed(_) => Response::Failed,
             }
         }

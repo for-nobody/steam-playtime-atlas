@@ -1,0 +1,20 @@
+.edit-bar{margin:0 0 12px;padding:8px 12px;border:1px solid var(--edge);border-radius:9px;background:rgb(var(--surface)/.86)}
+.edit-bar .expiry{font-variant-numeric:tabular-nums}
+.edit-note:empty{display:none}
+.edit-note{flex-basis:100%;overflow-wrap:anywhere}
+.edit-strong{background:var(--accent);color:var(--bg);font-weight:600}
+.edit-strong:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
+.editor{color:var(--fg);background:rgb(var(--surface)/.98);border:1px solid var(--edge);border-radius:16px;width:min(620px,96vw);max-height:92dvh;padding:0;box-shadow:0 16px 70px #0005;overflow-wrap:anywhere}
+.editor::backdrop{background:#09152780}
+.editor>.stack{padding:18px;gap:12px}
+.editor label{display:grid;gap:5px;min-width:0}
+.editor input,.editor textarea{width:100%;font:inherit;color:inherit;background:var(--field);padding:6px 8px;min-width:0;border-radius:6px;border:1px solid var(--edge)}
+.editor textarea{resize:vertical}
+.edit-point{display:grid;grid-template-columns:1.2fr 1.1fr 1fr;gap:8px}
+.edit-preview{font-variant-numeric:tabular-nums}
+.edit-preview .values{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.edit-preview .values>div{white-space:pre-wrap}
+.edit-preview .impact{display:grid;grid-template-columns:1fr auto;gap:4px 12px;border-top:1px solid var(--edge);padding-top:6px}
+.edit-actions{position:sticky;bottom:0;background:rgb(var(--surface));padding:12px 18px;border-top:1px solid var(--edge)}
+.edit-error{white-space:pre-wrap;color:var(--warn)}
+@media(max-width:510px){.edit-point,.edit-preview .values,.edit-preview .impact{grid-template-columns:minmax(0,1fr)}.editor>.stack{padding:12px}.edit-actions{padding:10px}}

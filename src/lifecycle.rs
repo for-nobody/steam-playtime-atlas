@@ -71,7 +71,7 @@ pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
                     Some(Err(_)) => Response::error(1, "EXECUTION_FAILED\n"),
                     _ => run_short(path, mode),
                 },
-                Mode::Once | Mode::Report => run_short(path, mode),
+                Mode::Once | Mode::Report | Mode::Dashboard => run_short(path, mode),
                 _ => execution_response(Err(ExecutionError::NotImplemented)),
             }
         }
@@ -87,6 +87,9 @@ pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
 fn run_short(path: Option<&Path>, mode: Mode) -> Response {
     use crate::resident::{self, Issue};
     let result = path.ok_or(Issue::Access).and_then(|root| {
+        if mode == Mode::Dashboard {
+            return resident::dashboard(root);
+        }
         resident::short(root, mode == Mode::Report, None)?;
         if mode.opens_offline_report() {
             resident::tray::open_report(root, false)?;

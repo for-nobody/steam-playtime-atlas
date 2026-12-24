@@ -1,6 +1,6 @@
 use super::super::super::domain::{SessionValues, encode_app, read_bool, valid_text};
 use super::super::request::{Content, Kind, Request, advance_version, now_utc};
-use super::{Head, NewRevision, Operation, RequestId, SessionId, Store, StoreIssue};
+use super::{Guard, Head, NewRevision, Operation, RequestId, SessionId, Store, StoreIssue};
 use super::{insert_values, load_values, write_revision};
 use crate::collection::log_events::AppIdentity;
 use rusqlite::{OptionalExtension, params};
@@ -222,6 +222,7 @@ impl Store {
     ) -> Result<DecisionResult, StoreIssue> {
         self.decide_suggestion_inner(
             edit,
+            None,
             #[cfg(test)]
             |_| {},
         )
@@ -233,12 +234,13 @@ impl Store {
         edit: DecisionEdit,
         gate: impl FnMut(super::RevisionStage),
     ) -> Result<DecisionResult, StoreIssue> {
-        self.decide_suggestion_inner(edit, gate)
+        self.decide_suggestion_inner(edit, None, gate)
     }
 
-    fn decide_suggestion_inner(
+    pub(crate) fn decide_suggestion_inner(
         &mut self,
         edit: DecisionEdit,
+        guard: Option<&Guard<'_>>,
         #[cfg(test)] mut gate: impl FnMut(super::RevisionStage),
     ) -> Result<DecisionResult, StoreIssue> {
         if edit.expected_revision < 0 {
@@ -249,8 +251,8 @@ impl Store {
         content.number(edit.expected_revision);
         content.number(edit.action as i64);
         let request = Request::new(edit.request, Kind::SuggestionDecision, &content)?;
-        let tx = self.write_transaction()?;
-        if let Some(data_version) = request.replay(&tx)? {
+        let tx = self.edit_transaction(guard)?;
+        if let Some(data_version) = Guard::replay(guard, &tx, &request)? {
             let result = tx.query_row(
                 "SELECT decision_no, revision_no FROM suggestion_decisions WHERE request_id=?1",
                 [edit.request],
@@ -291,6 +293,10 @@ impl Store {
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?;
+        if guard.is_some() && last.is_some() {
+            return Err(StoreIssue::StaleParent);
+        }
+        Guard::check(guard, &tx)?;
         if last.is_some_and(|(_, action)| action == edit.action as i64) {
             return Err(StoreIssue::NoChange);
         }
@@ -361,6 +367,13 @@ impl Store {
     }
 
     pub(crate) fn append_app_policy(&mut self, edit: AppPolicyEdit<'_>) -> Result<i64, StoreIssue> {
+        self.append_app_policy_inner(edit, None)
+    }
+    pub(crate) fn append_app_policy_inner(
+        &mut self,
+        edit: AppPolicyEdit<'_>,
+        guard: Option<&Guard<'_>>,
+    ) -> Result<i64, StoreIssue> {
         if edit.expected_version < 0 {
             return Err(StoreIssue::InvalidInput);
         }
@@ -371,8 +384,8 @@ impl Store {
         content.number(i64::from(edit.excluded));
         content.text(edit.reason)?;
         let request = Request::new(edit.request, Kind::AppPolicy, &content)?;
-        let tx = self.write_transaction()?;
-        if let Some(data_version) = request.replay(&tx)? {
+        let tx = self.edit_transaction(guard)?;
+        if let Some(data_version) = Guard::replay(guard, &tx, &request)? {
             tx.commit()?;
             return Ok(data_version);
         }
@@ -389,6 +402,7 @@ impl Store {
         if version != edit.expected_version {
             return Err(StoreIssue::StaleParent);
         }
+        Guard::check(guard, &tx)?;
         if excluded == edit.excluded {
             return Err(StoreIssue::NoChange);
         }
@@ -411,6 +425,13 @@ impl Store {
     }
 
     pub(crate) fn set_alias(&mut self, edit: AliasEdit<'_>) -> Result<i64, StoreIssue> {
+        self.set_alias_inner(edit, None)
+    }
+    pub(crate) fn set_alias_inner(
+        &mut self,
+        edit: AliasEdit<'_>,
+        guard: Option<&Guard<'_>>,
+    ) -> Result<i64, StoreIssue> {
         let key = encode_app(edit.app).map_err(|_| StoreIssue::InvalidInput)?;
         if edit.alias.is_some_and(|value| !valid_text(value, 4096)) {
             return Err(StoreIssue::InvalidInput);
@@ -419,8 +440,8 @@ impl Store {
         content.bytes(&key);
         content.text(edit.alias)?;
         let request = Request::new(edit.request, Kind::Alias, &content)?;
-        let tx = self.write_transaction()?;
-        if let Some(data_version) = request.replay(&tx)? {
+        let tx = self.edit_transaction(guard)?;
+        if let Some(data_version) = Guard::replay(guard, &tx, &request)? {
             tx.commit()?;
             return Ok(data_version);
         }
@@ -430,6 +451,10 @@ impl Store {
             })
             .optional()?
             .ok_or(StoreIssue::NotFound)?;
+        if guard.is_some_and(|g| g.alias != existing.as_deref()) {
+            return Err(StoreIssue::StaleParent);
+        }
+        Guard::check(guard, &tx)?;
         if existing.as_deref() == edit.alias {
             return Err(StoreIssue::NoChange);
         }

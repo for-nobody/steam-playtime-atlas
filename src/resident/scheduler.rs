@@ -72,6 +72,11 @@ pub(crate) struct WindowsBackend {
     retry: Duration,
     report: Report,
     totals_version: Option<i64>,
+    editor: Option<crate::report::server::Server>,
+    #[cfg(test)]
+    pub(crate) launch: Option<std::sync::mpsc::Sender<String>>,
+    editor_epoch: u64,
+    editor_clock: Option<ClockSample>,
     publisher: Option<crate::report::publish::Publisher>,
     alive: std::collections::BTreeMap<crate::timing::sessions::SessionId, i64>,
     complete: Option<Commit>,
@@ -106,6 +111,11 @@ impl WindowsBackend {
                 error: None,
             },
             totals_version: None,
+            editor: None,
+            #[cfg(test)]
+            launch: None,
+            editor_epoch: 0,
+            editor_clock: None,
             publisher: None,
             alive: Default::default(),
             complete: None,
@@ -120,6 +130,53 @@ impl WindowsBackend {
     pub(crate) fn with_reports(mut self) -> Self {
         self.publisher = Some(Default::default());
         self
+    }
+
+    pub(crate) fn editing(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.active())
+    }
+
+    pub(crate) fn open_editor_with(
+        &mut self,
+        control: &super::Control,
+        launch: impl FnOnce(&str) -> bool,
+    ) -> Result<(), Issue> {
+        let generation = control.state().editor_generation;
+        drop(Store::open_write(&self.parent).map_err(|e| match e {
+            StoreIssue::Busy | StoreIssue::CommitBusy => Issue::Busy,
+            _ => Issue::ReportData,
+        })?);
+        let url = if let Some(server) = self.editor.as_ref().filter(|s| s.active()) {
+            server.issue().map_err(|_| Issue::Busy)?
+        } else {
+            let wake = control.clone();
+            let (server, url) = crate::report::server::Server::start(move || wake.notify_editor())
+                .map_err(|_| Issue::Busy)?;
+            self.editor = Some(server);
+            url
+        };
+        let server = self.editor.as_ref().unwrap();
+        {
+            let mut state = control.state();
+            if state.editor_generation != generation
+                || matches!(
+                    state.snapshot.phase,
+                    super::Phase::Stopping | super::Phase::Stopped
+                )
+            {
+                server.stop();
+                return Err(Issue::Cancelled);
+            }
+            state.revoke_editor = Some(server.revoker());
+        }
+        if !launch(&url) {
+            server.cancel_launch(&url);
+            if !server.active() {
+                self.editor = None;
+            }
+            return Err(Issue::Browser);
+        }
+        Ok(())
     }
 
     fn bind_source(&mut self) -> bool {
@@ -283,6 +340,7 @@ impl Backend for WindowsBackend {
     }
 
     fn sync(&mut self, wake: Wake, cancel: &Cancel) -> Report {
+        self.editor_epoch = self.editor_epoch.wrapping_add(1);
         if cancel.requested() {
             return self.failed(Issue::Cancelled, None);
         }
@@ -529,7 +587,89 @@ impl Backend for WindowsBackend {
         Ok(())
     }
 
+    fn open_editor(&mut self, control: &super::Control) -> Result<(), Issue> {
+        #[cfg(test)]
+        let launch = {
+            let target = self.launch.clone();
+            move |url: &str| target.is_some_and(|tx| tx.send(url.to_owned()).is_ok())
+        };
+        #[cfg(not(test))]
+        let launch = super::tray::open_uri;
+        self.open_editor_with(control, launch)
+    }
+
+    fn serve_editor(&mut self, control: &super::Control) {
+        let Some(server) = self.editor.take() else {
+            return;
+        };
+        // One bounded turn per wake. Never hold the command queue lock during I/O.
+        for _ in 0..8 {
+            let Some(job) = server.next(Duration::ZERO) else {
+                break;
+            };
+            let Some(clock) = ClockSample::read() else {
+                server.stop();
+                break;
+            };
+            if self
+                .editor_clock
+                .as_ref()
+                .is_none_or(|last| !clock.follows(last) || last.offset() != clock.offset())
+            {
+                self.editor_epoch = self.editor_epoch.wrapping_add(1);
+            }
+            let epoch = self.editor_epoch.wrapping_add(control.state().clock_epoch);
+            self.editor_clock = Some(clock.clone());
+            let sync = self
+                .report
+                .committed
+                .map(|committed| crate::report::Evidence {
+                    committed,
+                    complete: self.complete,
+                    coverage: self.report.coverage,
+                    alive: if self.report.error.is_none() {
+                        self.alive.clone()
+                    } else {
+                        Default::default()
+                    },
+                });
+            let mut publication = None;
+            let request = |sync| crate::report::Request {
+                generated: clock.utc,
+                cutoff: clock.utc,
+                offset: clock.offset(),
+                calendar: &self.calendar,
+                sync,
+                unavailable: false,
+                page_size: 256,
+            };
+            let changed = server.process(job, &self.parent, request(sync.as_ref()), epoch, || {
+                let saved = self
+                    .publisher
+                    .as_mut()
+                    .is_some_and(|p| p.run(&self.parent, request(None), true, |_| Ok(())).is_ok());
+                publication = Some(saved);
+                saved
+            });
+            if changed && self.update_counts(None).is_err() {
+                self.report.pending = None;
+            }
+            if let Some(saved) = publication {
+                control.update(|s| {
+                    if changed {
+                        s.snapshot.pending = self.report.pending;
+                    }
+                    s.snapshot.report_error = (!saved).then_some(Issue::Publication);
+                });
+            }
+        }
+        if server.active() {
+            self.editor = Some(server);
+        }
+    }
+
     fn pause(&mut self) {
+        self.editor_epoch = self.editor_epoch.wrapping_add(1);
         self.alive.clear();
         self.source = None;
         self.observed_since = None;

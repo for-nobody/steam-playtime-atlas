@@ -80,6 +80,7 @@ fn unimplemented_and_invalid_requests_have_no_side_effects() -> io::Result<()> {
         &["--once"],
         #[cfg(not(windows))]
         &["--tray"],
+        #[cfg(not(windows))]
         &["--dashboard"],
         #[cfg(not(windows))]
         &["--report"],
@@ -106,7 +107,11 @@ fn unimplemented_and_invalid_requests_have_no_side_effects() -> io::Result<()> {
             "EXECUTION_FAILED\n",
         ),
         #[cfg(windows)]
-        (&[&["--report"][..]][..], 1, "REPORT_DATA_FAILED\n"),
+        (
+            &[&["--report"][..], &["--dashboard"]][..],
+            1,
+            "REPORT_DATA_FAILED\n",
+        ),
         (pending, 3, "NOT_IMPLEMENTED\n"),
         (invalid, 2, "INVALID_ARGUMENT\n"),
     ] {

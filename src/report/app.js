@@ -1,3 +1,5 @@
+function mount(attach){
+let editor;
 const $ = s=>document.querySelector(s);
 const {hour:H,minute:M,day:D,date,dayAt,current,localDay,monday}=Stats;
 const main=$('main'), header=$('header'), footer=$('footer');
@@ -118,6 +120,7 @@ function problem(){
     main.replaceChildren(box('card','快照不可用，请从本机重新生成。'));
 }
 function render(old=null,reverse=false) {
+    if(editor?.locked)return;
     try {
         const lastMark=$('[aria-current=page]')?.getBoundingClientRect();
         const nav=el('nav','');
@@ -127,7 +130,7 @@ function render(old=null,reverse=false) {
         });
         const menu=button(icon('menu'),()=>{collapsed=!collapsed;document.body.classList.toggle('collapsed',collapsed);},'menu','折叠导航');
         const logo=span('logo',...Array.from({length:3},()=>el('i','')));
-        header.replaceChildren(box('brand',menu,logo,el('strong','','Playtime Atlas'),span('privacy',icon('eye'),'私人快照 · 未加密')),nav);
+        header.replaceChildren(box('brand',menu,logo,el('strong','','Playtime Atlas'),span('privacy',icon('eye'),editor?'本机编辑 · 私人记录':'私人快照 · 未加密')),nav);
         if(lastMark && animated()){
             const tab=$('[aria-current=page]'), next=tab.getBoundingClientRect();
             tab.animate([{transform:'translate('+(lastMark.x-next.x)+'px,'+(lastMark.y-next.y)+'px)'},{transform:'translate(0,0)'}],{pseudoElement:'::after',duration:200,easing:'ease-out'});
@@ -137,14 +140,15 @@ function render(old=null,reverse=false) {
         const tools=box('tools'),heading=box('heading',prev,el('h1','',pages[ui.page]),tools);
         prev.title='返回上一视图';
         main.replaceChildren(heading);
+        if(editor)main.append(editor.toolbar);
         if(!data.sessions.length) main.append(box('card','没有记录'));
         const view=box('view'+(reverse?' reverse':''));
         main.append(view);
         [overview,calendar,records,appearance][ui.page](view,tools);
         const total=query(ui.page===1?ui.selection:null);
         if(total.unknown||total.conflict) view.append(box('card warn','仅全历史计入 · 未分日 '+duration(total.unknown)+' · 日期冲突 '+duration(total.conflict)));
-        const help=details('如何修改','这是只读副本。本机编辑需由支持该功能的版本从托盘或 --dashboard 进入。当前版本未开放写入。');
-        footer.replaceChildren(box('row wrap',span('','只读 · 本机记录 · 记录当地时间'),help,span('push','截至 '+stamp(data.cutoff,data.offset)+' · v'+data.version)),
+        const help=details('如何修改',editor?'展开场次记录，修改后先预览，再确认保存。':'这是只读副本。请从托盘打开本机编辑，或运行 PlaytimeAtlas --dashboard。');
+        footer.replaceChildren(box('row wrap',span('',editor?'本机编辑 · 记录当地时间':'只读 · 本机记录 · 记录当地时间'),help,span('push','截至 '+stamp(data.cutoff,data.offset)+' · v'+data.version)),
             box('row wrap',coverage[data.coverage],span('','格式 '+data.format),span('push','生成 '+stamp(data.generated,data.offset))),
             details('同步与覆盖说明',box('','最近提交 '+(data.committed?stamp(data.committed[1])+' · v'+data.committed[0]:'未知')),
                 box('','最近完整同步 '+(data.complete?stamp(data.complete[1])+' · v'+data.complete[0]:'未知')),
@@ -158,15 +162,34 @@ function render(old=null,reverse=false) {
 }
 function start(){
     try{
-        data=check(JSON.parse($('#snapshot').textContent));
+        if(attach) editor=attach({el,button,box,span,endpointText,offsetText,showRecords,refresh,
+            clear(){data=null;keys=[];historyStack=[];ui={};photo=null;imageToken++;}});
+        data=check(editor?editor.snapshot.data:JSON.parse($('#snapshot').textContent));
         cut=dayAt(data.cutoff,data.offset??0);keys=data.games.map((_,i)=>i);
         ui={page:0,week:monday(cut),heat:'rolling',anchor:cut,level:'month',style:'grid',selection:keys,
             game:null,expanded:null,recordPage:1,order:'new',filter:'all',start:'',end:'',short:0};
         if(location.hash==='#pending'){ui.page=2;ui.filter='pending';}
         startTheme();
-        document.addEventListener('keydown',e=>{if(e.key==='Escape'&&historyStack.length)back();});
+        document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&!$('dialog[open]')&&historyStack.length)back();});
         render();
     } catch {problem();}
+}
+// Preserve selections by the per-tab handles even if synchronization inserted rows.
+function refresh(next){
+    const old=capture(), prev=editor.snapshot;
+    const mapping=key=>{
+        const index=new Map(next[key].map((v,i)=>[v.handle,i]));
+        return i=>index.get(prev[key][i]?.handle)??null;
+    };
+    const game=mapping('games'),session=mapping('sessions');
+    data=check(next.data);cut=dayAt(data.cutoff,data.offset??0);keys=data.games.map((_,i)=>i);
+    for(const state of [ui,...historyStack.map(h=>h.ui)]){
+        state.game=game(state.game);state.expanded=session(state.expanded);state.highlight=session(state.highlight);
+        if(state.selection===undefined||state.selection.length===prev.games.length)state.selection=keys;
+        else state.selection=state.selection.map(game).filter(n=>n!==null);
+        if(state.subset)state.subset=state.subset.map(game).filter(n=>n!==null);
+    }
+    editor.snapshot=next;render(old);
 }
 const yearStart=y=>parseDay(String(y).padStart(4,'0')+'-01-01');
 function origins(){
@@ -637,7 +660,7 @@ function inspectSession(s,id){
         today.disabled=true;analyzeOne.disabled=true;
         explanation.append(box('sub','无可定位的启动日期，请查看完整档案。'));
     }
-    explanation.append(box('row wrap',today,analyzeOne,details('如何修改','本机编辑计划在 M8 提供。此快照只读，无法修改。')));
+    explanation.append(box('row wrap',today,analyzeOne,editor?editor.session(id,s,v):details('如何修改','此快照只读，无法修改。请使用托盘的打开本机编辑或 --dashboard。')));
     return explanation;
 }
 function recordRows(q){
@@ -691,6 +714,7 @@ function records(view){
     previous.disabled=ui.recordPage===1;next.disabled=ui.recordPage===pages;
     const start=(ui.recordPage-1)*6;
     const right=box('stack',profile(q));
+    if(editor&&ui.game!==null)right.firstChild.append(editor.game(ui.game));
     if(data.suggestions)right.append(box('sub','本机待接受建议 '+data.suggestions+' 项，不影响已生效记录。'));
     const filter=select('列表状态',[['all','全部状态'],['counted','已计入'],['uncounted','未计入'],['pending','待确认'],['live','暂计'],['excluded','已排除'],['revised','已修正']],ui.filter,filter=>change({filter,recordPage:1,expanded:null}));
     const order=select('排序',[['new','最新在前'],['old','最早在前']],ui.order,order=>change({order,recordPage:1,expanded:null}));
@@ -802,11 +826,11 @@ function extinguish(){
     pointer=null;root.classList.remove('illuminated');
     for(const e of lit)e.classList.remove('lit');
     lit=[];
-    $('#wall').style.transform='';
+    if($('#wall'))$('#wall').style.transform='';
 }
 function illuminate(){
     frameId=0;
-    if(!pointer||!animated()||!prefs.glow||document.hidden)return extinguish();
+    if(editor?.locked||!pointer||!animated()||!prefs.glow||document.hidden)return extinguish();
     const {x,y}=pointer;
     root.style.setProperty('--px',x+'px');root.style.setProperty('--py',y+'px');
     root.classList.add('illuminated');
@@ -829,6 +853,7 @@ function schedule(){
     if(pointer && !frameId)frameId=requestAnimationFrame(illuminate);
 }
 function applyTheme(){
+    if(editor?.locked)return;
     const dark=prefs.theme==='system'?systemDark.matches:prefs.theme==='dark';
     root.classList.toggle('light',!dark);
     root.classList.toggle('motion-off',!animated());
@@ -916,3 +941,4 @@ function appearance(view,tools){
     view.append(box('materials',background,light));
 }
 start();
+}

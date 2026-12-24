@@ -150,6 +150,7 @@ impl Default for Snapshot {
 pub enum Action {
     Refresh,
     Rebuild,
+    OpenEditor,
     View(bool),
     Sync,
     Pause,
@@ -234,6 +235,10 @@ pub trait Backend: Send + 'static {
         Ok(())
     }
 
+    fn open_editor(&mut self, _control: &Control) -> Result<(), Issue> {
+        Err(Issue::Startup)
+    }
+    fn serve_editor(&mut self, _control: &Control) {}
     fn settings(&mut self, _action: Action) -> (Option<Settings>, Result<(), Issue>) {
         (None, Err(Issue::Access))
     }
@@ -252,6 +257,9 @@ struct Command {
 struct State {
     snapshot: Snapshot,
     worker_started: bool,
+    editor_pending: bool,
+    editor_generation: u64,
+    revoke_editor: Option<Box<dyn Fn() + Send + Sync>>,
     commands: VecDeque<Command>,
     receipts: VecDeque<(Command, Reply)>,
     active: Option<Command>,
@@ -322,7 +330,27 @@ impl State {
         self.notice = None;
     }
 
+    fn revoke(&mut self) {
+        self.editor_generation = self.editor_generation.wrapping_add(1);
+        if let Some(revoke) = self.revoke_editor.take() {
+            revoke();
+        }
+        let mut cancelled = Vec::new();
+        self.commands.retain(|c| {
+            if c.action == Action::OpenEditor {
+                cancelled.push(*c);
+                false
+            } else {
+                true
+            }
+        });
+        for c in cancelled {
+            self.finish(c, Reply::Stopping);
+        }
+    }
+
     fn stop(&mut self, command: Option<Command>) {
+        self.revoke();
         self.snapshot.phase = Phase::Stopping;
         self.cancel_acquisition();
         self.stop = command;
@@ -376,6 +404,9 @@ impl Control {
             state: Mutex::new(State {
                 snapshot: Snapshot::default(),
                 worker_started: false,
+                editor_pending: false,
+                editor_generation: 0,
+                revoke_editor: None,
                 commands: VecDeque::new(),
                 receipts: VecDeque::new(),
                 active: None,
@@ -395,6 +426,16 @@ impl Control {
             .state
             .lock()
             .unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub fn end_editing(&self) {
+        self.state().revoke();
+        self.0.ready.notify_one();
+    }
+    #[cfg(windows)]
+    fn notify_editor(&self) {
+        self.state().editor_pending = true;
+        self.0.ready.notify_one();
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -535,6 +576,7 @@ impl Drop for Worker {
 }
 
 enum Work {
+    Editor,
     Command(Command),
     Sync(Wake),
 }
@@ -550,6 +592,8 @@ fn next(control: &Control, retry: Option<Duration>) -> Option<(Work, Arc<Cancel>
         let work = if let Some(command) = state.commands.pop_front() {
             state.active = Some(command);
             Some(Work::Command(command))
+        } else if std::mem::take(&mut state.editor_pending) {
+            Some(Work::Editor)
         } else if phase == Phase::Ready {
             let now = Instant::now();
             if state
@@ -643,6 +687,10 @@ fn run_inner(control: &Control, backend: &mut impl Backend) -> Result<(), Issue>
     });
     while let Some((work, cancel)) = next(control, backend.retry_after()) {
         let command = match work {
+            Work::Editor => {
+                backend.serve_editor(control);
+                continue;
+            }
             Work::Command(command) => command,
             Work::Sync(wake) => {
                 synchronize(control, backend, wake, &cancel);
@@ -669,6 +717,13 @@ fn execute(
     cancel: &Cancel,
 ) -> Reply {
     match action {
+        Action::OpenEditor => {
+            let result = backend.open_editor(control);
+            if let Err(error) = result {
+                control.update(|s| s.snapshot.report_error = Some(error));
+            }
+            result.map_or_else(Reply::Failed, |_| Reply::Completed)
+        }
         Action::Rebuild | Action::View(_) => {
             control.update(|s| s.snapshot.busy = true);
             let result = backend.publish(action, cancel);
@@ -848,8 +903,8 @@ pub(crate) fn short(
     rebuild: bool,
     source: Option<std::path::PathBuf>,
 ) -> Result<(), Issue> {
-    use instance::{Claim, Request, Response, Scope};
-    use scheduler::{WindowsBackend, request_id};
+    use instance::{Claim, Request, Scope};
+    use scheduler::WindowsBackend;
     let scope = Scope::open(parent).map_err(|_| Issue::Access)?;
     match scope.claim().map_err(|_| Issue::Access)? {
         Claim::Owner(_owner) => {
@@ -870,31 +925,85 @@ pub(crate) fn short(
                 _ => Err(Issue::Busy),
             }
         }
-        Claim::Occupied => {
-            let id = request_id()?;
-            let (mut request, poll) = if rebuild {
-                (Request::Rebuild, Request::RebuildReceipt)
-            } else {
-                (Request::Refresh, Request::RefreshReceipt)
-            };
-            let deadline = Instant::now() + Duration::from_secs(60);
-            loop {
-                let reply = scope
-                    .forward(request, id, Duration::from_secs(4))
-                    .map_err(|_| Issue::Busy)?;
-                match reply {
-                    Response::Completed | Response::Partial => return Ok(()),
-                    Response::PublicationFailed => return Err(Issue::Publication),
-                    Response::DataFailed => return Err(Issue::ReportData),
-                    Response::Paused => return Err(Issue::Paused),
-                    Response::Accepted if Instant::now() < deadline => {
-                        request = poll;
-                        thread::sleep(Duration::from_millis(75));
-                    }
-                    Response::Failed => return Err(Issue::Storage),
-                    _ => return Err(Issue::Busy),
-                }
+        Claim::Occupied if rebuild => forward(&scope, Request::Rebuild, Request::RebuildReceipt),
+        Claim::Occupied => forward(&scope, Request::Refresh, Request::RefreshReceipt),
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn dashboard(parent: &std::path::Path) -> Result<(), Issue> {
+    run_dashboard(
+        parent,
+        scheduler::WindowsBackend::new(parent.to_owned(), None).with_reports(),
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn run_dashboard(
+    parent: &std::path::Path,
+    mut backend: scheduler::WindowsBackend,
+) -> Result<(), Issue> {
+    use instance::{Claim, Request, Scope};
+    let scope = Scope::open(parent).map_err(|_| Issue::ReportData)?;
+    let _owner = match scope.claim().map_err(|_| Issue::Busy)? {
+        Claim::Occupied => return forward(&scope, Request::OpenEditor, Request::EditorReceipt),
+        Claim::Owner(owner) => owner,
+    };
+    let control = Control::new(|| {});
+
+    // No acquisition initialization, source discovery, or watcher for this owner.
+    let _pipe = _owner.listen(control.clone()).map_err(|_| Issue::Busy)?;
+    backend.open_editor(&control)?;
+    control.update(|s| s.snapshot.phase = Phase::Ready);
+    while backend.editing() {
+        let Some((work, cancel)) = next(&control, None) else {
+            break;
+        };
+        match work {
+            Work::Editor => backend.serve_editor(&control),
+            Work::Command(command) => {
+                let reply = if command.action == Action::OpenEditor {
+                    execute(&control, &mut backend, command.action, &cancel)
+                } else {
+                    Reply::Busy
+                };
+                control.update(|s| {
+                    s.active = None;
+                    s.finish(command, reply)
+                });
             }
+            Work::Sync(_) => unreachable!("no standalone watcher"),
+        }
+    }
+    control.update(|s| s.stop(None));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn forward(
+    scope: &instance::Scope,
+    mut request: instance::Request,
+    poll: instance::Request,
+) -> Result<(), Issue> {
+    use instance::Response;
+    let id = scheduler::request_id()?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let reply = scope
+            .forward(request, id, Duration::from_secs(4))
+            .map_err(|_| Issue::Busy)?;
+        match reply {
+            Response::Completed | Response::Partial => return Ok(()),
+            Response::PublicationFailed => return Err(Issue::Publication),
+            Response::DataFailed => return Err(Issue::ReportData),
+            Response::BrowserFailed => return Err(Issue::Browser),
+            Response::Paused => return Err(Issue::Paused),
+            Response::Accepted if Instant::now() < deadline => {
+                request = poll;
+                thread::sleep(Duration::from_millis(75));
+            }
+            Response::Failed => return Err(Issue::Storage),
+            _ => return Err(Issue::Busy),
         }
     }
 }

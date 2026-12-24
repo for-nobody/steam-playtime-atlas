@@ -61,8 +61,33 @@ pub(crate) fn check_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Only a test executable compiled for the sealed M8 kit is relocatable.
+// Resolve its sibling source snapshot, never a path supplied by a test request.
+pub(crate) fn test_source() -> io::Result<PathBuf> {
+    if option_env!("ATLAS_M8_TEST_LAYOUT") != Some("sealed-v1") {
+        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    }
+    let exe = std::env::current_exe()?;
+    let runner = exe.parent().ok_or_else(unsafe_path)?;
+    if !runner.ends_with("runner") {
+        return Err(unsafe_path());
+    }
+    check_directory(runner)?;
+    let source = runner.parent().ok_or_else(unsafe_path)?.join("source");
+    check_directory(&source)?;
+    let lock = source.join("Cargo.lock");
+    if !plain_metadata(&lock)?.is_file() || fs::read(lock)? != include_bytes!("../../Cargo.lock") {
+        return Err(unsafe_path());
+    }
+    Ok(source)
+}
+
 pub(crate) fn temporary_parent() -> io::Result<PathBuf> {
-    temporary_parent_outside(Path::new(env!("CARGO_MANIFEST_DIR")))
+    let source = test_source()?;
+    if option_env!("ATLAS_M8_TEST_LAYOUT") == Some("sealed-v1") {
+        return temporary_parent_outside(source.parent().ok_or_else(unsafe_path)?);
+    }
+    temporary_parent_outside(&source)
 }
 
 #[allow(

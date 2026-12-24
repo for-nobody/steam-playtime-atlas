@@ -254,10 +254,16 @@ function Test-Workspace {
     }
 }
 
+# Historical targets have a fixed inventory. Keep explicit editor/desktop cases in verify-m8.
+function Get-EditorTestCount([string]$Key) {
+    if ($Key.EndsWith('/timing_snapshot')) { return 11 }
+    if ($Key.EndsWith('/resident_product')) { return 2 }
+    return 0
+}
 function Test-Target([string]$Key, [int]$Minimum) {
     Assert-Result ($builds.ContainsKey($Key)) 'missing-test-target'
     $testTimeout = if ($Key.EndsWith('/resident_product')) { 180 } else { 120 }
-    $test = Invoke-Program $builds[$Key] '--test-threads=4 --show-output' $testTimeout -Isolated
+    $test = Invoke-Program $builds[$Key] '--test-threads=4 --show-output --skip edit_cases:: --skip m8d_' $testTimeout -Isolated
     Assert-Result (($test.Out + $test.Err) -cnotmatch 'sample-[a-f0-9]{16}') 'marker-in-output'
     $totals = [regex]::Matches($test.Out, '(?m)^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; \d+ measured; (\d+) filtered out;')
     Assert-Result ($totals.Count -eq 1) "test-summary-exit-$($test.Code)"
@@ -276,7 +282,7 @@ function Test-Target([string]$Key, [int]$Minimum) {
     foreach ($failure in [regex]::Matches($test.Out, '(?m)^test ([A-Za-z_][A-Za-z0-9_:]*) \.\.\. FAILED\r?$')) {
         Write-Host "TEST-FAILURE $Key name=$($failure.Groups[1].Value)"
     }
-    Assert-Result ($test.Code -eq 0 -and !$failed -and !$ignored -and !$filtered -and
+    Assert-Result ($test.Code -eq 0 -and !$failed -and !$ignored -and $filtered -eq (Get-EditorTestCount $Key) -and
         $passed -ge $Minimum) 'test-result'
     if ($Key.EndsWith('/fixtures')) {
         Assert-Result ($test.Out.Contains('test simultaneous_cases_are_independent_and_reproducible ... ok') -and
@@ -433,7 +439,7 @@ function Test-ResidentL01 {
     $counts = $totals[0].Groups
     Assert-Result ($test.Code -eq 0 -and [int]$counts[1].Value -eq 1 -and
         [int]$counts[2].Value -eq 0 -and [int]$counts[3].Value -eq 0 -and
-        [int]$counts[4].Value -eq ($executed[$key] - 1)) 'resident-l01-test-count'
+        [int]$counts[4].Value -eq ($executed[$key] + (Get-EditorTestCount $key) - 1)) 'resident-l01-test-count'
     $expected = @(
         'L01 initial p=0 c_length=177 c_offset=177 archived=1 open=0 global_s=3600 app_s=3600 day_s=3600'
         'L01 paused p=0 c_length=279 c_offset=177 archived=1 open=0 global_s=3600 app_s=3600 day_s=3600'
@@ -493,10 +499,11 @@ function Test-ReportGroup([string]$Case, [int]$Count, [string]$ExportDir = '') {
     $key='release/timing_snapshot'
     $result=Invoke-Program $builds[$key] "$Case --show-output --test-threads=1" 240 -Isolated -ExportDir $ExportDir
     Write-Host "REPORT case=$Case exit=$($result.Code) ms=$($result.Ms) peak=$($result.Peak) handles=$($result.Handles)"
-    Assert-ReportResult $result $Count $executed[$key]
+    $inventory=$executed[$key] + (Get-EditorTestCount $key)
+    Assert-ReportResult $result $Count $inventory
     Assert-Result (($result.Out+$result.Err) -cnotmatch 'PRIVATE-|QQQQQQQQ|sample-[a-f0-9]{16}') 'report-private-output'
     foreach ($line in [regex]::Matches($result.Out,'(?m)^(?:Q01|T22) [a-z0-9_= ]+\r?$')) {Write-Host $line.Value.Trim()}
-    Write-Host "REPORT passed=$Count failed=0 ignored=0 filtered=$($executed[$key]-$Count)"
+    Write-Host "REPORT passed=$Count failed=0 ignored=0 filtered=$($inventory-$Count)"
     Test-Workspace
 }
 
@@ -777,7 +784,7 @@ try {
     foreach ($mode in 'once','tray') {
         Invoke-Check "app/$mode-protected" { Test-Entry $mode "--$mode" 1 '' 'EXECUTION_FAILED' }
     }
-    Invoke-Check 'app/dashboard' { Test-Entry 'dashboard' '--dashboard' 3 }
+    Invoke-Check 'app/dashboard' { Test-Entry 'dashboard' '--dashboard' 1 '' 'REPORT_DATA_FAILED' }
     Invoke-Check 'app/report-empty' { Test-Entry 'report' '--report' 1 '' 'REPORT_DATA_FAILED' }
     Invoke-Check 'app/verify-empty' { Test-Entry 'verify-empty' '--verify' 1 '' 'VERIFY_NOT_INITIALIZED' }
     Invoke-Check 'app/version' { Test-Entry 'version' '--version' 0 }

@@ -97,7 +97,58 @@ impl Head {
     }
 }
 
+/// Present only for editor requests. A lookup never takes a write lock.
+pub(crate) struct Guard<'a> {
+    pub device: [u8; 16],
+    pub version: u64,
+    pub alias: Option<&'a str>,
+    pub lookup: bool,
+    pub authorized: &'a dyn Fn() -> bool,
+    pub fresh: &'a dyn Fn() -> bool,
+}
+impl Guard<'_> {
+    fn replay(
+        guard: Option<&Self>,
+        tx: &Transaction<'_>,
+        request: &Request,
+    ) -> Result<Option<i64>, StoreIssue> {
+        if let Some(g) = guard {
+            // Linearize admission after any wait for the writer. No network work here.
+            if !(g.authorized)() {
+                return Err(StoreIssue::Cancelled);
+            }
+            if super::database_state(tx)?.device_id != g.device {
+                return Err(StoreIssue::StaleBusiness);
+            }
+        }
+        let result = request.replay(tx)?;
+        if result.is_none() && guard.is_some_and(|g| g.lookup) {
+            return Err(StoreIssue::NotFound);
+        }
+        Ok(result)
+    }
+    fn check(guard: Option<&Self>, tx: &Transaction<'_>) -> Result<(), StoreIssue> {
+        if let Some(g) = guard
+            && (!(g.fresh)() || super::database_state(tx)?.data_version != g.version)
+        {
+            return Err(StoreIssue::StaleBusiness);
+        }
+        Ok(())
+    }
+}
+
 impl Store {
+    fn edit_transaction(
+        &mut self,
+        guard: Option<&Guard<'_>>,
+    ) -> Result<Transaction<'_>, StoreIssue> {
+        if guard.is_some_and(|g| g.lookup) {
+            Ok(self.database.connection.transaction()?)
+        } else {
+            self.write_transaction()
+        }
+    }
+
     pub(crate) fn current_session(
         &self,
         session: SessionId,
@@ -143,6 +194,7 @@ impl Store {
     ) -> Result<RevisionResult, StoreIssue> {
         self.append_revision_inner(
             edit,
+            None,
             #[cfg(test)]
             |_| {},
         )
@@ -154,12 +206,13 @@ impl Store {
         edit: RevisionEdit<'_>,
         gate: impl FnMut(RevisionStage),
     ) -> Result<RevisionResult, StoreIssue> {
-        self.append_revision_inner(edit, gate)
+        self.append_revision_inner(edit, None, gate)
     }
 
-    fn append_revision_inner(
+    pub(crate) fn append_revision_inner(
         &mut self,
         edit: RevisionEdit<'_>,
+        guard: Option<&Guard<'_>>,
         #[cfg(test)] mut gate: impl FnMut(RevisionStage),
     ) -> Result<RevisionResult, StoreIssue> {
         if edit.expected_revision < 0 {
@@ -182,8 +235,8 @@ impl Store {
         }
         content.text(edit.reason)?;
         let request = Request::new(edit.request, Kind::Revision, &content)?;
-        let tx = self.write_transaction()?;
-        if let Some(data_version) = request.replay(&tx)? {
+        let tx = self.edit_transaction(guard)?;
+        if let Some(data_version) = Guard::replay(guard, &tx, &request)? {
             let revision = tx.query_row(
                 "SELECT revision_no FROM revisions WHERE request_id=?1",
                 [edit.request],
@@ -197,6 +250,7 @@ impl Store {
         }
         let head = Head::load(&tx, edit.session)?;
         head.require_parent(edit.expected_revision)?;
+        Guard::check(guard, &tx)?;
         let before = load_values(&tx, head.value)?;
         let after = match edit.change {
             RevisionChange::Replace(values) => {
@@ -292,7 +346,7 @@ fn write_revision(tx: &Transaction<'_>, row: NewRevision<'_>) -> Result<i64, Sto
     Ok(number)
 }
 
-fn load_values(db: &Connection, value: i64) -> Result<SessionValues, StoreIssue> {
+pub(super) fn load_values(db: &Connection, value: i64) -> Result<SessionValues, StoreIssue> {
     Ok(db.query_row(
         "SELECT v.completeness, v.end_reason, v.reason_confidence, v.excluded,
             a.local_date, a.local_micros, a.utc_micros, a.offset_minutes, a.zone_kind, a.zone_name, a.precision, a.source, a.daylight,

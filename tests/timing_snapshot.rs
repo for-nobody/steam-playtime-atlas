@@ -11,6 +11,10 @@ mod storage;
 #[path = "../src/timing/mod.rs"]
 mod timing;
 pub use steam_playtime_atlas::{lifecycle, resident};
+#[path = "support/commit_worker.rs"]
+mod commit_worker;
+#[path = "support/edit_cases.rs"]
+mod edit_cases;
 #[path = "../src/report/mod.rs"]
 mod report;
 #[path = "support/report_cases.rs"]

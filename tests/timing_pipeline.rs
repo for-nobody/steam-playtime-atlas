@@ -570,7 +570,7 @@ fn m4g_09_cli_remains_separate_and_explicit_source_does_not_fall_back() -> io::R
         (&[][..], 1, "EXECUTION_FAILED\n"),
         (&["--once"], 1, "EXECUTION_FAILED\n"),
         (&["--report"], 1, "REPORT_DATA_FAILED\n"),
-        (&["--dashboard"], 3, "NOT_IMPLEMENTED\n"),
+        (&["--dashboard"], 1, "REPORT_DATA_FAILED\n"),
         (&["--verify"], 1, "VERIFY_NOT_INITIALIZED\n"),
         (&["--version"], 0, ""),
         (&["--once", "--tray"], 2, "INVALID_ARGUMENT\n"),

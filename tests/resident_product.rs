@@ -20,6 +20,8 @@ pub use steam_playtime_atlas::lifecycle;
 pub(crate) use storage::schema;
 #[path = "support/commit_worker.rs"]
 mod commit_worker;
+#[path = "support/edit_desktop.rs"]
+mod desktop;
 #[path = "support/recovery_child.rs"]
 mod recovery_child;
 #[path = "support/sandbox.rs"]
@@ -112,6 +114,243 @@ fn resident_test_process() -> io::Result<()> {
         }
     }
     assert_eq!(worker.join(), Ok(()));
+    Ok(())
+}
+
+// The injected launcher hands the URL directly to the private test client.
+// Neither the pipe protocol nor any diagnostics ever contain it.
+fn editor_call(
+    host: &str,
+    route: &str,
+    body: serde_json::Value,
+    auth: Option<&serde_json::Value>,
+) -> io::Result<serde_json::Value> {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(host)?;
+    stream.set_read_timeout(Some(LIMIT))?;
+    stream.set_write_timeout(Some(LIMIT))?;
+    let tokens = auth
+        .map(|a| {
+            format!(
+                "Authorization: Bearer {}\r\nX-Atlas-CSRF: {}\r\n",
+                a["token"].as_str().unwrap(),
+                a["csrf"].as_str().unwrap()
+            )
+        })
+        .unwrap_or_default();
+    let body = body.to_string();
+    write!(
+        stream,
+        "POST /{route} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n{tokens}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response)?;
+    assert!(response.starts_with("HTTP/1.1 200 "));
+    Ok(serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap())
+}
+
+fn redeem(launch: &str) -> io::Result<(&str, serde_json::Value)> {
+    let (host, one) = launch
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once("/#")
+        .unwrap();
+    assert!(host.starts_with("127.0.0.1:"));
+    let auth = editor_call(host, "exchange", serde_json::json!({"launch":one}), None)?;
+    Ok((host, auth))
+}
+
+// Count only our IPv4 listeners. Windows connect retries include time after
+// the port is closed, so they are unsuitable as a shutdown stopwatch.
+fn listening(host: &str) -> bool {
+    let addr: std::net::SocketAddrV4 = host.parse().unwrap();
+    listeners(std::process::id(), 2).contains(&(addr.ip().octets(), addr.port()))
+}
+fn listeners(pid: u32, family: u32) -> Vec<([u8; 4], u16)> {
+    #[link(name = "iphlpapi")]
+    unsafe extern "system" {
+        fn GetExtendedTcpTable(
+            table: *mut u32,
+            size: *mut u32,
+            order: i32,
+            family: u32,
+            class: u32,
+            reserved: u32,
+        ) -> u32;
+    }
+    let mut data = Vec::<u32>::new();
+    let mut bytes = 0;
+    for _ in 0..4 {
+        let buffer = if data.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            data.as_mut_ptr()
+        };
+        // SAFETY: size is in bytes. Output is an aligned count followed by
+        // IPv4 or IPv6 owner PID rows, only read on success.
+        match unsafe { GetExtendedTcpTable(buffer, &mut bytes, 0, family, 3, 0) } {
+            122 => data.resize((bytes as usize).div_ceil(4), 0),
+            0 => {
+                let width = if family == 2 { 6 } else { 14 };
+                return data[1..]
+                    .chunks_exact(width)
+                    .take(data[0] as usize)
+                    .filter(|row| row[width - 1] == pid)
+                    .map(|row| (row[1].to_ne_bytes(), u16::from_be(row[2] as u16)))
+                    .collect();
+            }
+            _ => panic!("listener table unavailable"),
+        }
+    }
+    panic!("listener table unstable")
+}
+
+#[test]
+fn m8d_01_editor_owner() -> io::Result<()> {
+    use serde_json::json;
+    let mut f = vault::Fixture::new()?;
+    let parent = f.parent();
+    let target = lifecycle::data_directory(&parent).join(report::publish::NAME);
+    assert_eq!(
+        resident::dashboard(&parent),
+        Err(resident::Issue::ReportData)
+    );
+    assert!(!target.parent().unwrap().exists());
+    let mut backend = WindowsBackend::new(parent.clone(), None).with_reports();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(target.clone());
+    let initial = f.initial().state().unwrap().data_version;
+    assert_eq!(
+        backend.open_editor_with(&Control::new(|| {}), |_| false),
+        Err(resident::Issue::Browser)
+    );
+    assert!(!backend.editing());
+    let (tx, rx) = mpsc::channel();
+    backend.launch = Some(tx);
+    let root = parent.clone();
+    let standalone = thread::spawn(move || resident::run_dashboard(&root, backend));
+    let opened = || {
+        rx.recv_timeout(LIMIT)
+            .map_err(|_| io::Error::other("missing editor launch"))
+    };
+    let first = opened()?;
+    let (host, a) = redeem(&first)?;
+    assert!(listening(host));
+    let scope = Scope::open(&parent).unwrap();
+    assert!(matches!(scope.claim(), Ok(Claim::Occupied)));
+    resident::dashboard(&parent).unwrap();
+    let second = opened()?;
+    let (again, b) = redeem(&second)?;
+    assert!(host == again && a["token"] != b["token"]);
+    editor_call(host, "close", json!({}), Some(&a))?;
+    editor_call(host, "snapshot", json!({}), Some(&b))?;
+    let start = Instant::now();
+    editor_call(host, "close", json!({}), Some(&b))?;
+    until(|| standalone.is_finished());
+    standalone.join().unwrap().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(!listening(host));
+    assert_eq!(
+        Store::open_read_only(&parent)
+            .unwrap()
+            .state()
+            .unwrap()
+            .data_version,
+        initial
+    );
+    let standalone_ms = start.elapsed().as_millis();
+
+    f.0.write(P, b"")?;
+    f.0.write(C, &[START_1, STOP_1, REMOVE_1].concat())?;
+    let Claim::Owner(owner) = scope.claim().unwrap() else {
+        panic!("owner")
+    };
+    let control = Control::new(|| {});
+    control.set_icon(true);
+    let pipe = owner.listen(control.clone()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut backend =
+        WindowsBackend::new(parent.clone(), Some(f.0.path("Steam Root")?)).with_reports();
+    backend.fixed_offset = Some(600);
+    backend.launch = Some(tx);
+    let worker = Worker::spawn(control.clone(), backend)?;
+    until(|| control.snapshot().last_complete.is_some());
+    assert!(rx.try_recv().is_err());
+    let open = |id| {
+        assert_eq!(
+            scope.forward(Request::OpenEditor, id, LIMIT),
+            Ok(Response::Accepted)
+        );
+        until(|| scope.forward(Request::EditorReceipt, id, LIMIT) == Ok(Response::Completed));
+        assert_eq!(
+            scope.forward(Request::OpenEditor, id, LIMIT),
+            Ok(Response::Completed)
+        );
+        let launch = rx.recv_timeout(LIMIT).expect("single open");
+        assert!(rx.try_recv().is_err());
+        launch
+    };
+    control.submit(91, Action::Sync);
+    let first = open(92);
+    let (host, a) = redeem(&first)?;
+    assert!(listening(host));
+    control.submit(93, Action::Pause);
+    until(|| control.snapshot().phase == Phase::Paused);
+    let second = open(94);
+    assert!(redeem(&second)?.0 == host);
+    f.0.append(C, START_2)?;
+    assert_eq!(control.submit(95, Action::Sync), Reply::Paused);
+    let cursor = || Store::open_read_only(&parent).unwrap().state().unwrap();
+    let positions = || {
+        let c = Store::open_read_only(&parent)
+            .unwrap()
+            .restore_cursor()
+            .unwrap();
+        [LogRole::Previous, LogRole::Current].map(|role| c.cursor(role).unwrap().position.offset)
+    };
+    let before = cursor();
+    let offsets = positions();
+    let call = |path, body| editor_call(host, path, body, Some(&a));
+    let snap = call("snapshot", json!({}))?;
+    let row = &snap["sessions"][0];
+    let p = call(
+        "preview",
+        json!({"target":row["handle"],"parent":row["parent"],"action":"exclude"}),
+    )?;
+    let r = call(
+        "commit",
+        json!({"preview":p["preview"],"request":p["request"]}),
+    )?;
+    assert!(r["status"] == "saved" && r["published"] == true);
+    let after = cursor();
+    assert_eq!(after.data_version, before.data_version + 1);
+    assert_eq!(after.cursor_version, before.cursor_version);
+    assert_eq!(positions(), offsets);
+    assert_eq!(control.snapshot().phase, Phase::Paused);
+    let start = Instant::now();
+    control.end_editing();
+    until(|| !listening(host));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(control.snapshot().phase, Phase::Paused);
+    let paused_ms = start.elapsed().as_millis();
+    let last = open(96);
+    let (host, _) = redeem(&last)?;
+    control.submit(97, Action::Exit);
+    worker.join().unwrap();
+    assert!(!listening(host));
+    drop(pipe);
+    drop(owner);
+    drop(scope);
+    fs::remove_file(target)?;
+    println!(
+        "M8D-01 injected ipc=deduplicated paused=1 cursor=unchanged failed_launch=revoked standalone_ms={standalone_ms} paused_ms={paused_ms}"
+    );
     Ok(())
 }
 
@@ -307,13 +546,28 @@ fn l01_pause_resume_and_reopen() -> io::Result<()> {
     Ok(())
 }
 
+// The sealed guest runs the adjacent candidate, never a build-machine path.
+fn product_executable() -> io::Result<std::path::PathBuf> {
+    if option_env!("ATLAS_M8_TEST_LAYOUT") != Some("sealed-v1") {
+        return Ok(env!("CARGO_BIN_EXE_PlaytimeAtlas").into());
+    }
+    let source = sandbox::test_source()?;
+    let dir = source.with_file_name("candidate").join("release");
+    sandbox::check_directory(&dir)?;
+    let product = dir.join("PlaytimeAtlas.exe");
+    if !sandbox::plain_metadata(&product)?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(product)
+}
+
 #[test]
 fn formal_tray_rejects_an_invalid_local_data_root_before_discovery() -> io::Result<()> {
     let mut fixture = vault::Fixture::new()?;
     fixture
         .0
         .write("work/not-a-directory", b"synthetic invariant")?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_PlaytimeAtlas"))
+    let mut child = Command::new(product_executable()?)
         .arg("--tray")
         .env("LOCALAPPDATA", fixture.0.path("work/not-a-directory")?)
         .current_dir(fixture.0.path("work")?)
@@ -447,7 +701,7 @@ fn m7i_short_and_rebuild_are_isolated() -> io::Result<()> {
     assert_eq!(first, state());
     f.0.append(C, &[&STOP_1[38..], REMOVE_1].concat())?;
     let product = || {
-        Command::new(env!("CARGO_BIN_EXE_PlaytimeAtlas"))
+        Command::new(product_executable()?)
             .arg("--report")
             .env("LOCALAPPDATA", &parent)
             .current_dir(&parent)

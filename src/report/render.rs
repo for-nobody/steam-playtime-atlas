@@ -49,7 +49,7 @@ fn endpoint(p: &Endpoint) -> String {
         p.precision as i64
     )
 }
-fn values(v: &SessionValues, revision: Option<&Version>) -> String {
+pub(super) fn values(v: &SessionValues, revision: Option<&Version>) -> String {
     format!(
         r#"{{"start":{},"end":{},"last":{},"completeness":{},"ending":{},"confidence":{},"excluded":{},"action":{},"modified":{},"reason":{}}}"#,
         maybe(v.start.as_ref(), endpoint),
@@ -134,6 +134,7 @@ pub(crate) fn document(data: &str) -> String {
 <script>(()=>{{"use strict";
 {}
 {}
+mount(null);
 }})();</script></body></html>"#,
         include_str!("style.css"),
         data,

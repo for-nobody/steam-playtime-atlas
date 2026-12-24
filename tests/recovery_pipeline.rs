@@ -1429,7 +1429,8 @@ fn m5f_08_explicit_root_and_release_cli_are_isolated() -> io::Result<()> {
     for (args, code) in [
         (&[][..], 1),
         (&["--once"], 1),
-        (&["--dashboard"], 3),
+        // Never wait on a live desktop session here. See verify-m8 for bounded success.
+        (&["--dashboard"], 1),
         (&["--report"], 0),
         (&["--version"], 0),
         (&["--verify"], 0),

@@ -22,7 +22,7 @@ fn observed(utc: i64) -> Endpoint {
         daylight: None,
     }
 }
-fn baseline() -> Report {
+pub(super) fn baseline() -> Report {
     let db = Connection::open_in_memory().unwrap();
     let cutoff: i64 = db
         .query_row(
@@ -112,7 +112,7 @@ fn baseline() -> Report {
     assert_eq!(report.sessions.len(), 329);
     report
 }
-fn app(i: usize) -> AppIdentity {
+pub(super) fn app(i: usize) -> AppIdentity {
     AppIdentity::Steam(81_000_101 + i as u32)
 }
 

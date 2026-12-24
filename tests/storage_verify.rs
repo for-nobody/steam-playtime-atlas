@@ -658,11 +658,11 @@ fn arguments_and_version_pass_through_without_touching_storage() -> io::Result<(
     );
     assert_entry(
         &run(&vault, &vault.parent(), &["--dashboard"])?,
-        3,
+        1,
         "",
-        "NOT_IMPLEMENTED\n",
+        "REPORT_DATA_FAILED\n",
     );
     unchanged(&vault, &before)?;
-    println!("M3H-06 invalid=3 version=1 pending=1 protected=3 unexpected_writes=0");
+    println!("M3H-06 invalid=3 version=1 pending=0 protected=4 unexpected_writes=0");
     Ok(())
 }

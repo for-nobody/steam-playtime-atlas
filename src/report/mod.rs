@@ -1,6 +1,8 @@
 //! Versioned, read-only projection. See docs/design/M7/REPORT_FORMAT.md.
+pub(crate) mod edit;
 pub(crate) mod publish;
 pub(crate) mod render;
+pub(crate) mod server;
 use crate::collection::log_events::AppIdentity;
 use crate::resident::{Commit, Coverage};
 use crate::storage::domain::{Completeness, Confidence, EndReason, SessionValues};
@@ -137,7 +139,17 @@ fn initial(values: SessionValues) -> Version {
 pub(crate) fn read_pages(
     store: &mut Store,
     request: Request<'_>,
+    between: impl FnMut() -> Result<(), StoreIssue>,
+) -> Result<Report, StoreIssue> {
+    read_view(&store.history_snapshot()?, request, between, |_, _, _| {})
+}
+
+// Only the live editor retains this mapping. No durable identifiers in Report.
+fn read_view(
+    view: &crate::storage::schema::HistorySnapshot<'_>,
+    request: Request<'_>,
     mut between: impl FnMut() -> Result<(), StoreIssue>,
+    mut identify: impl FnMut(usize, AppIdentity, Option<snapshot::Record>),
 ) -> Result<Report, StoreIssue> {
     let Request {
         generated,
@@ -154,7 +166,6 @@ pub(crate) fn read_pages(
     {
         return Err(StoreIssue::InvalidInput);
     }
-    let view = store.history_snapshot()?;
     let version = view.state.data_version;
     let sync = sync.filter(|s| {
         u64::try_from(s.committed.version) == Ok(version) && utc_in_range(s.committed.utc_micros)
@@ -220,7 +231,8 @@ pub(crate) fn read_pages(
             let record = snapshot::project(row);
             let counted = record.formal().is_some();
             let time = Time::Closed(record.time);
-            let game = report.game(&mut keys, record.row.app, record.row.presentation);
+            let game = report.game(&mut keys, record.row.app, record.row.presentation.clone());
+            identify(game, record.row.app, Some(record));
             report.sessions.push(Session {
                 game,
                 versions,
@@ -250,6 +262,7 @@ pub(crate) fn read_pages(
                 .map_or(OpenValue::Pending, OpenValue::Provisional),
         );
         let game = report.game(&mut keys, row.app, policy);
+        identify(game, row.app, None);
         let values = SessionValues {
             start: row.start,
             end: None,

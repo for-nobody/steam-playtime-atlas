@@ -1,4 +1,5 @@
 //! Batch reads on the same pinned transaction as effective_page_after.
+use super::AppIdentity;
 use super::effective::AppPresentation;
 use super::history::Operation;
 use super::runtime::{OpenSession, OpenState};
@@ -7,6 +8,17 @@ use super::{
     read_values,
 };
 use rusqlite::params;
+use std::collections::BTreeMap;
+
+pub(crate) struct GameBasis {
+    pub alias: Option<String>,
+    pub policy: i64,
+}
+pub(crate) struct Offer {
+    pub session: [u8; 16],
+    pub id: [u8; 16],
+    pub values: SessionValues,
+}
 
 pub(crate) struct Change {
     pub(crate) id: [u8; 16],
@@ -19,6 +31,38 @@ pub(crate) struct Change {
 }
 
 impl HistorySnapshot<'_> {
+    pub(crate) fn game_bases(&self) -> Result<BTreeMap<AppIdentity, GameBasis>, StoreIssue> {
+        let mut sql=self.transaction.prepare("SELECT app_id,alias,
+            coalesce((SELECT max(version) FROM app_policy_history p WHERE p.app_id=g.app_id),0) FROM games g")?;
+        let rows = sql.query_map([], |r| {
+            Ok((
+                decode_app(r.get(0)?)?,
+                GameBasis {
+                    alias: r.get(1)?,
+                    policy: r.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn pending_offers(&self) -> Result<Vec<Offer>, StoreIssue> {
+        let mut sql=self.transaction.prepare("SELECT session_id,suggestion_id,candidate_value
+            FROM recovery_suggestions g WHERE NOT EXISTS
+            (SELECT 1 FROM suggestion_decisions d WHERE d.suggestion_id=g.suggestion_id)
+            AND g.basis_revision_no IS (SELECT max(r.revision_no) FROM revisions r WHERE r.session_id=g.session_id)
+            ORDER BY suggestion_id")?;
+        let rows = sql.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|row| {
+            let (session, id, value) = row?;
+            Ok(Offer {
+                session,
+                id,
+                values: super::history::load_values(&self.transaction, value)?,
+            })
+        })
+        .collect()
+    }
     pub(crate) fn changes(
         &self,
         after: Option<HistoryKey>,
