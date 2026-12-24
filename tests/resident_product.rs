@@ -22,6 +22,8 @@ pub(crate) use storage::schema;
 mod commit_worker;
 #[path = "support/edit_desktop.rs"]
 mod desktop;
+#[path = "support/m9_resources.rs"]
+mod m9_resources;
 #[path = "support/recovery_child.rs"]
 mod recovery_child;
 #[path = "support/sandbox.rs"]

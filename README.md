@@ -1,6 +1,18 @@
 # Steam Playtime Atlas
 
-A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite storage. M7 adds a private, self-contained HTML report. M8 adds local editing on explicit request. [Implementation and acceptance status](docs/tasks/README.md)
+A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite storage. It builds a private, self-contained HTML report and supports local editing on explicit request. [Implementation and acceptance status](docs/tasks/README.md)
+
+## Quick start · 快速上手
+
+**v1.0.0** · Windows 11 x64 · [MIT](LICENSE) · [User guide / 使用说明](docs/design/M9/QUICKSTART.md)
+
+Extract the Windows ZIP to a local folder. Double-click `PlaytimeAtlas.exe` for a one-time sync and report with the default settings. Use `--tray` for continuous collection and `--dashboard` to edit an existing history. The HTML report contains **unencrypted personal history**. Keep it private.
+
+将 Windows 压缩包解压到本地。初始设置下，双击 `PlaytimeAtlas.exe` 同步并打开报告。需要常驻时用 `--tray`，首次同步后可用 `--dashboard` 编辑。**HTML 含明文个人历史，请勿公开。**
+
+## Development and verification history · 开发与验收记录
+
+[First release checklist / 首发执行入口](docs/tasks/README.md) · [Rebuild and release procedure / 重编译与发布手册](docs/design/M9/RUNBOOK.md)
 
 **M8 is archived with 11 checks passed and 1 blocked.** M8D-01 still needs a Windows desktop check of the release build, tray and default browser. Independent network monitoring for T30 remains blocked and is tracked separately. [Acceptance record](docs/tasks/complete_tasks/M8D_PRODUCT_AND_ACCEPTANCE.md) · [Offline VM guide](docs/design/M8/VM_HANDOFF.md)
 
@@ -243,4 +255,6 @@ M8 使用 `scripts/verify-m8.ps1 -Mode Quick` 或 `-Mode Candidate`。实机桌�
 
 ## Project status and license
 
-This independent project is unaffiliated with Valve. No project license has been selected.
+This independent project is unaffiliated with Valve. The project is licensed under the [MIT License](LICENSE). Third-party components retain their own licenses.
+
+本项目独立开发，与 Valve 无隶属关系。项目代码采用 [MIT 许可证](LICENSE)，第三方组件保留各自的许可证。
