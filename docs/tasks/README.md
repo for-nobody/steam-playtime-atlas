@@ -2,23 +2,27 @@
 
 从仓库根目录执行。先读本文的当前里程碑、隐私和任务流程，再打开指定的任务卡。**每次按卡交付，逐项回填，符合归档条件后将原卡移入 `docs/tasks/complete_tasks/`。** 本页长期留在 `docs/tasks/`。
 
-## M9 进行中 · 首次正式发布
+## M9 已结束 · 首次正式发布
 
-**当前执行 M9C。** 本轮合并原 M9、M10，项目版本升至 `1.0.0`，目标 `for-nobody/steam-playtime-atlas` 的正式版 `v1.0.0`。项目许可证已定为 MIT。首发只做本机功能回归和资源记录，之后完整重编译并发布。直接排除所有需要虚拟机的验收，不以其缺失阻塞本版。性能调优、长时间稳定性和扩展平台测试移到后续版本。本节更新 M0 的阶段安排以及下方旧交接中的排期。
+**2026-12-25，3 张原卡全部完成并归档，当前没有在办卡。** [GitHub v1.0.0 正式版](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.0.0) 已发布并核对 Latest。标签指向 [`7351f69`](https://github.com/for-nobody/steam-playtime-atlas/commit/7351f69952139b02427c5d8c472f5946856cd43f)，发布后的报告单独提交。[Windows 11 x64 ZIP](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SteamPlaytimeAtlas-v1.0.0-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SHA256SUMS.txt)
 
-[执行手册](../design/M9/RUNBOOK.md) · [重编译与检查脚本](../../scripts/m9-release.cjs) · [随包指南](../design/M9/QUICKSTART.md) · [发布说明草稿](../design/M9/RELEASE_NOTES.md) · [MIT](../../LICENSE)
+本轮合并原 M9、M10，项目版本为 `1.0.0`，许可证为 MIT。实施清单完成 **15/15**。验收 **PASS 9、FAIL 0、BLOCKED 0、NOT_RUN 0**。范围限于本机回归、短时资源记录、全新目录重编译及发布核验。虚拟机相关项目未执行，不计入本轮分母。性能调优、长时间稳定性和扩展平台测试留待后续版本。本节更新 M0 的阶段安排以及下方旧交接中的排期。
+
+[执行手册](../design/M9/RUNBOOK.md) · [重编译与检查脚本](../../scripts/m9-release.cjs) · [随包指南](../design/M9/QUICKSTART.md) · [发布说明](../design/M9/RELEASE_NOTES.md) · [MIT](../../LICENSE)
 
 | 卡号 | 任务卡 | 前置交付 | 清单 | 验收组 | 状态 |
 | --- | --- | --- | ---: | ---: | --- |
 | M9A | [本机功能回归](complete_tasks/M9A_FUNCTIONAL_REGRESSION.md) | M8 归档快照、Windows 工具链 | 5 | 3 | DONE |
 | M9B | [资源占用记录](complete_tasks/M9B_RESOURCE_RECORD.md) | A 的测试构建和合成输入 | 5 | 3 | DONE |
-| M9C | [完整重编译及 GitHub 正式发布](M9C_GITHUB_RELEASE.md) | A、B 通过，正式发布前核实仓库和权限 | 5 | 3 | IN_PROGRESS |
+| M9C | [完整重编译及 GitHub 正式发布](complete_tasks/M9C_GITHUB_RELEASE.md) | A、B 通过，正式发布前核实仓库和权限 | 5 | 3 | DONE |
 
-已完成清单 10/15。验收 PASS 6、FAIL 0、BLOCKED 0、NOT_RUN 3。每卡仅 3 个主编号，分别保留底层测试数量、人工观察和样本值。在 A、B 完成后另建空目录完整重编译。C 依次核对发布构建、分发包和远端结果。发布成功并重新下载核验后才能收尾。
+- M9A　两轮各 409 通过、0 失败、2 忽略、0 过滤。复测前调整 MSVC 构建路径裁剪。桌面用例排除，资源用例由 B 单独执行。
+- M9B　首次调用被脚本执行策略阻止。补测 60.616 秒、13 点，合成采集宿主的整机归一化 CPU 为 0.00352%，平均私有工作集 2.013 MB。测试 EXE 单次重建报告 55,974 微秒。
+- M9C　同一组 173 项输入，仓库外新目录完整编译。正式 EXE 6,814,720 字节，ZIP 3,099,946 字节。草稿、正式版及公开无登录下载的两份资产均与本地包一致。完整摘要及命令见 C 原卡。
 
 ### 给 Codex 的起始指令
 
-> 读仓库指令、本文 M9 和页尾执行规则，再读 docs/design/M9/RUNBOOK.md。从 M9C 领取原卡，复核 A、B 的实测和指纹，按手册第 4–6 节推进并逐行回填。对照实际仓库和本地改动，保护个人数据。保留 M6–M8 已归档的 BLOCKED 原状。仅在本机执行功能回归和资源记录，跳过所有依赖虚拟机的项目，再用全新目标目录完整重编译并发布 v1.0.0。区分测试和最终分发 EXE，分别记录指纹。对本版实测到的严重缺陷做最小修复并重验，性能专项留到后续。独立可做的工作继续完成。按维护者已授予的范围执行提交、推送、打标签和发布，缺少相应授权或实际条件时交付已验证的本地产物及具体阻塞。不得自动代填人工确认或将草稿当正式版。
+> 读仓库指令、本文 M9 和页尾规则，根据维护者的新任务继续。M9 已验收归档，v1.0.0 已发布。核对首发结果时查阅 docs/tasks/complete_tasks/ 中的 M9A、M9B、M9C 原卡、docs/design/M9/RUNBOOK.md 及正式发布页面。保留 M6–M8 和 T30 的历史状态。不要重复发布或移动已发布标签。
 
 ### M9 的判定边界
 

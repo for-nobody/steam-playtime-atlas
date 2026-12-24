@@ -4,7 +4,7 @@ A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite
 
 ## Quick start · 快速上手
 
-**v1.0.0** · Windows 11 x64 · [MIT](LICENSE) · [User guide / 使用说明](docs/design/M9/QUICKSTART.md)
+**[Download v1.0.0 / 下载 Windows 11 x64 ZIP](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SteamPlaytimeAtlas-v1.0.0-windows-x64.zip)** · [SHA256SUMS.txt](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SHA256SUMS.txt) · [Release notes / 发布说明](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.0.0) · [MIT](LICENSE) · [User guide / 使用说明](docs/design/M9/QUICKSTART.md)
 
 Extract the Windows ZIP to a local folder. Double-click `PlaytimeAtlas.exe` for a one-time sync and report with the default settings. Use `--tray` for continuous collection and `--dashboard` to edit an existing history. The HTML report contains **unencrypted personal history**. Keep it private.
 
@@ -12,7 +12,11 @@ Extract the Windows ZIP to a local folder. Double-click `PlaytimeAtlas.exe` for 
 
 ## Development and verification history · 开发与验收记录
 
-[First release checklist / 首发执行入口](docs/tasks/README.md) · [Rebuild and release procedure / 重编译与发布手册](docs/design/M9/RUNBOOK.md)
+**M9 · v1.0.0** passed all 9 release checks. Local regression covered 409 passing tests and a separate 60-second resource sample. The Windows x64 package was rebuilt in a fresh directory and verified after download. VM, desktop and long-duration checks were outside this release’s scope.
+
+**M9 首发验收 9 组通过。** 本机回归通过 409 项，另完成短时资源采样。正式版已在全新目录重编译并回下载核验。本轮未做虚拟机、真实桌面或长期负载测试。
+
+[Acceptance records / 首发验收记录](docs/tasks/README.md) · [Release checksums / 发布文件摘要](docs/tasks/complete_tasks/M9C_GITHUB_RELEASE.md) · [Rebuild and release procedure / 重编译与发布手册](docs/design/M9/RUNBOOK.md)
 
 **M8 is archived with 11 checks passed and 1 blocked.** M8D-01 still needs a Windows desktop check of the release build, tray and default browser. Independent network monitoring for T30 remains blocked and is tracked separately. [Acceptance record](docs/tasks/complete_tasks/M8D_PRODUCT_AND_ACCEPTANCE.md) · [Offline VM guide](docs/design/M8/VM_HANDOFF.md)
 
