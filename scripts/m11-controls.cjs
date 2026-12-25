@@ -98,6 +98,14 @@ function packageControls() {
     try {
         receipt(base,'test',{complete:false});
         assert.throws(()=>receipt(base,'test'),/incomplete or obsolete/);
+        receipt(base,'stage',{complete:true,build:'sample',hash:expected[product]});
+        const staged = receipt(base,'stage');
+        receipt(base,'package',{...staged,zip:hash('archive')});
+        assert.deepEqual(receipt(base,'package'),{...staged,kind:'package',zip:hash('archive')});
+        assert.equal(receipt(base,'stage').kind,'stage');
+        fs.copyFileSync(path.join(base,'m11-stage.json'),path.join(base,'m11-package.json'));
+        assert.throws(()=>receipt(base,'package'),/incomplete or obsolete/);
+        console.log('M11 stage to package receipt verified, mislabeled receipt rejected');
         assert.throws(()=>outside(stage,true),/existing output/);
         for (const [name,value] of Object.entries(items)) write(name,value);
         verify();
@@ -130,7 +138,8 @@ function packageControls() {
         outside(stage);
         for (const name of [...Object.keys(items),'extra.txt']) fs.rmSync(path.join(stage,name),{force:true});
         fs.rmdirSync(stage);
-        for (const name of ['m11-test.json','SteamPlaytimeAtlas-v'+version+'-windows-x64.zip']) {
+        for (const name of ['m11-test.json','m11-stage.json','m11-package.json',
+            'SteamPlaytimeAtlas-v'+version+'-windows-x64.zip']) {
             fs.rmSync(path.join(base,name),{force:true});
         }
         fs.rmdirSync(base);

@@ -46,7 +46,9 @@ function replace(file,bytes) {
 function receipt(dir,kind,value) {
     const file = path.join(dir,'m11-'+kind+'.json');
     if (value!==undefined) {
-        replace(file,JSON.stringify({version,kind,...value},null,2)+'\n');
+        // A sealed package carries data from its staging receipt. The new
+        // envelope must own its kind, even when the payload includes one.
+        replace(file,JSON.stringify({...value,version,kind},null,2)+'\n');
         return;
     }
     const data = JSON.parse(read(regular(file)));
@@ -198,7 +200,12 @@ function packageStep(mode,args,run) {
     sameInputs(inputs);
     const after = digests();
     check(names.every(n=>expected[n]===after[n]) && zipHash===sha(zip),'distribution inputs changed');
-    if (mode==='seal') receipt(target,'package',{...data,zip:zipHash,checksum:sha(checksum)});
+    if (mode==='seal') {
+        receipt(target,'package',{...data,zip:zipHash,checksum:sha(checksum)});
+        const saved = receipt(target,'package');
+        check(saved.build===build.id && saved.zip===zipHash && saved.checksum===sha(checksum),
+            'sealed package receipt did not round-trip');
+    }
     for (const [i,n] of names.entries()) console.log(n+' bytes='+fs.statSync(origins[i]).size+' sha256='+expected[n]);
     console.log(zipName+' bytes='+fs.statSync(zip).size+' sha256='+zipHash);
     console.log('SHA256SUMS.txt bytes='+fs.statSync(checksum).size+' sha256='+sha(checksum));
