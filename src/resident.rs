@@ -6,6 +6,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
+#[path = "resident/chooser.rs"]
+pub(crate) mod chooser;
+#[cfg(windows)]
 #[path = "resident/instance.rs"]
 pub mod instance;
 #[cfg(windows)]
@@ -105,6 +108,7 @@ pub struct Counts {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Settings {
     pub prefer_tray: bool,
+    pub ask: bool,
     pub launch_at_login: bool,
     pub registration_matches: bool,
     pub startup_allowed: Option<bool>,
@@ -148,8 +152,17 @@ impl Default for Snapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Destination {
+    Overview,
+    Records,
+    Pending,
+    Diagnostics,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Foreground,
+    Browse(Destination),
     ReviewHistory,
     Language(u8),
     Refresh,
@@ -160,6 +173,7 @@ pub enum Action {
     Pause,
     Resume,
     PreferTray(bool),
+    LaunchMode(u8),
     LaunchAtLogin(bool),
     Exit,
 }
@@ -242,11 +256,17 @@ pub trait Backend: Send + 'static {
     fn open_editor(&mut self, _control: &Control) -> Result<(), Issue> {
         Err(Issue::Startup)
     }
+    fn open_page(&mut self, _control: &Control, _page: Destination) -> Result<(), Issue> {
+        Err(Issue::Startup)
+    }
     fn serve_editor(&mut self, _control: &Control) {}
     fn open_review(&mut self, _control: &Control, _automatic: bool) -> Result<(), Issue> {
         Err(Issue::Startup)
     }
     fn reviewing(&self) -> bool {
+        false
+    }
+    fn browsing(&self) -> bool {
         false
     }
     fn settings(&mut self, _action: Action) -> (Option<Settings>, Result<(), Issue>) {
@@ -349,7 +369,7 @@ impl State {
         self.commands.retain(|c| {
             if matches!(
                 c.action,
-                Action::OpenEditor | Action::Foreground | Action::ReviewHistory
+                Action::OpenEditor | Action::Foreground | Action::ReviewHistory | Action::Browse(_)
             ) {
                 cancelled.push(*c);
                 false
@@ -731,7 +751,7 @@ fn execute(
 ) -> Reply {
     match action {
         Action::Foreground | Action::ReviewHistory => {
-            if backend.reviewing() {
+            if backend.reviewing() || (action == Action::Foreground && backend.browsing()) {
                 return Reply::Unchanged;
             }
             if action == Action::Foreground && control.snapshot().phase == Phase::Ready {
@@ -747,11 +767,13 @@ fn execute(
                 .open_review(control, action == Action::Foreground)
                 .map_or_else(Reply::Failed, |_| Reply::Completed)
         }
-        Action::OpenEditor => {
-            let result = backend.open_editor(control);
-            if let Err(error) = result {
-                control.update(|s| s.snapshot.report_error = Some(error));
-            }
+        Action::OpenEditor | Action::Browse(_) => {
+            let result = if let Action::Browse(page) = action {
+                backend.open_page(control, page)
+            } else {
+                backend.open_editor(control)
+            };
+            control.update(|s| s.snapshot.report_error = result.err());
             result.map_or_else(Reply::Failed, |_| Reply::Completed)
         }
         Action::Language(_) | Action::Rebuild | Action::View(_) => {
@@ -816,7 +838,7 @@ fn execute(
             });
             listening.map_or_else(Reply::Failed, |_| Reply::Completed)
         }
-        Action::PreferTray(_) | Action::LaunchAtLogin(_) => {
+        Action::PreferTray(_) | Action::LaunchMode(_) | Action::LaunchAtLogin(_) => {
             let (settings, result) = backend.settings(action);
             control.update(|state| {
                 if let Some(settings) = settings {
@@ -926,7 +948,7 @@ fn synchronize(
     }
 }
 
-/// The client that requested a default launch is the sole browser owner.
+/// Silent sync or rebuild. This entry never requests a browser or HTTP listener.
 #[cfg(windows)]
 pub(crate) fn short(
     parent: &std::path::Path,
@@ -996,6 +1018,8 @@ pub(crate) fn foreground(
     use instance::{Claim, Request, Scope};
     let scope = Scope::open(parent).map_err(|_| Issue::Access)?;
     let owner = match scope.claim().map_err(|_| Issue::Busy)? {
+        #[cfg(not(test))]
+        Claim::Occupied if crate::lifecycle::isolated::requested() => return Err(Issue::Busy),
         Claim::Occupied => return forward(&scope, Request::Foreground, Request::ForegroundReceipt),
         Claim::Owner(owner) => owner,
     };
@@ -1005,11 +1029,21 @@ pub(crate) fn foreground(
     backend.monitor(control.notices(), &cancel)?;
     control.update(|s| s.snapshot.phase = Phase::Ready);
     let _pipe = owner.listen(control.clone()).map_err(|_| Issue::Busy)?;
-    let result = execute(&control, &mut backend, Action::Foreground, &cancel);
+    let result = execute(&control, &mut backend, Action::Refresh, &cancel);
+    // Finish acquisition before handing off any URL. Keep the single writer
+    // and IPC queue for interactive requests, with no background rechecks.
     backend.pause();
-    control.state().notice = None;
+    control.update(|s| {
+        s.epoch += 1;
+        s.notice = None;
+        s.snapshot.listening = false;
+        s.snapshot.live = 0;
+    });
     match result {
-        Reply::Completed | Reply::Partial => serve_standalone(&control, &mut backend),
+        Reply::Completed | Reply::Partial => {
+            backend.open_review(&control, true)?;
+            serve_standalone(&control, &mut backend)
+        }
         Reply::Failed(e) => Err(e),
         _ => Err(Issue::Busy),
     }
@@ -1027,12 +1061,13 @@ fn serve_standalone(
         match work {
             Work::Editor => backend.serve_editor(control),
             Work::Command(command) => {
-                let reply = if command.action == Action::OpenEditor {
-                    execute(control, backend, command.action, &cancel)
-                } else if command.action == Action::Foreground && backend.reviewing() {
-                    Reply::Unchanged
-                } else {
-                    Reply::Busy
+                let reply = match command.action {
+                    Action::OpenEditor => execute(control, backend, command.action, &cancel),
+                    Action::Foreground if backend.browsing() => Reply::Unchanged,
+                    Action::Foreground => backend
+                        .open_review(control, true)
+                        .map_or_else(Reply::Failed, |_| Reply::Completed),
+                    _ => Reply::Busy,
                 };
                 control.update(|s| {
                     s.active = None;

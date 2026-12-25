@@ -633,7 +633,7 @@ fn m5e_08_schema_v1_encrypted_reopen_and_verification_are_compatible() -> io::Re
         .test_connection()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     schema::verification::verify_read_only(&case.vault.parent()).unwrap();
     assert_eq!(case.store.state().unwrap().data_version, before);
     assert!(case.store.restore_cursor().unwrap() == cursor);
@@ -641,7 +641,7 @@ fn m5e_08_schema_v1_encrypted_reopen_and_verification_are_compatible() -> io::Re
     assert_eq!(case.count("revisions"), 1);
     assert_eq!(case.count("recovery_suggestions"), 1);
     println!(
-        "M5E-08 v2 reopened and verified read-only, history/revision/suggestion/cursor stable"
+        "M5E-08 v3 reopened and verified read-only, history/revision/suggestion/cursor stable"
     );
     Ok(())
 }

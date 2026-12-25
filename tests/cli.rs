@@ -71,15 +71,28 @@ fn help_is_read_only() -> io::Result<()> {
 #[test]
 fn version_exits_without_creating_files() -> io::Result<()> {
     let (work, user_data) = isolated_dirs()?;
-    let expected = format!("PlaytimeAtlas {}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.1");
+    let expected = "PlaytimeAtlas 1.1.1\n";
     for _ in 0..2 {
         assert!(work.is_empty()?);
         let output = run_cli(&work.0, &user_data.0, &["--version"])?;
         assert_eq!(output.status.code(), Some(0));
         assert!(output.stdout == expected.as_bytes());
         assert!(output.stderr.is_empty());
-        assert!(work.is_empty()?);
+        assert!(work.is_empty()? && user_data.is_empty()?);
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn verify_missing_library_does_not_initialize_it() -> io::Result<()> {
+    let (work, data) = isolated_dirs()?;
+    let output = run_cli(&work.0, &data.0, &["--verify"])?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"VERIFY_NOT_INITIALIZED\n");
+    assert!(work.is_empty()? && data.is_empty()?);
     Ok(())
 }
 

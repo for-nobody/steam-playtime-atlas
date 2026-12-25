@@ -1,4 +1,6 @@
 use super::*;
+mod permission;
+mod preferences;
 use crate::{
     collection::log_events::{AppIdentity, LocalTimestamp},
     report::{
@@ -18,6 +20,7 @@ use crate::{
     },
     timing::clock::windows::WindowsRules,
 };
+use permission::{Begin, Scope};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -86,6 +89,7 @@ struct Input {
     alias: Option<String>,
 }
 pub(super) struct Draft {
+    action: String,
     target: String,
     parent: i64,
     op: Op,
@@ -134,9 +138,14 @@ struct Pending {
     members: std::collections::BTreeMap<SessionId, (i64, u8)>,
 }
 pub(super) enum Command {
+    Begin(Begin),
+    Cancel,
+    Activity,
     Guide(u8),
+    Resume,
     Language(u8),
     Wallpaper(wallpaper::Request),
+    Preferences(preferences::Change),
     Select(SelectionChunk),
     Review(ReviewDraft),
     Check,
@@ -151,6 +160,19 @@ fn handle(s: &str) -> bool {
 }
 pub(super) fn decode(path: &str, body: &[u8]) -> Result<Command, Fault> {
     Ok(match path {
+        "/begin" => Command::Begin(parse(body)?),
+        "/resume" => {
+            empty(body)?;
+            Command::Resume
+        }
+        "/cancel" => {
+            empty(body)?;
+            Command::Cancel
+        }
+        "/activity" => {
+            empty(body)?;
+            Command::Activity
+        }
         "/guide" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -164,6 +186,7 @@ pub(super) fn decode(path: &str, body: &[u8]) -> Result<Command, Fault> {
             Command::Guide(exit.state)
         }
         "/wallpaper" => Command::Wallpaper(parse(body)?),
+        "/preferences" => Command::Preferences(parse(body)?),
         "/language" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -229,6 +252,7 @@ pub(super) fn decode(path: &str, body: &[u8]) -> Result<Command, Fault> {
                 _ => return Err(INVALID),
             };
             Command::Preview(Draft {
+                action,
                 target,
                 parent: parent.parse().map_err(|_| INVALID)?,
                 op,
@@ -268,12 +292,17 @@ pub(super) struct Tab {
     device: Option<[u8; 16]>,
     requests: VecDeque<Binding>,
     pending: Pending,
-    scope: Option<i64>,
+    launch: Launch,
+    scope: Option<Scope>,
+    version: Option<u64>,
+    batches: usize,
     stage: u8,
+    resume: Option<Guide>,
     allowed: std::collections::BTreeSet<SessionId>,
     own: std::collections::BTreeSet<usize>,
 }
 struct Binding {
+    scope: Option<String>,
     pair: Pair,
     ticket: Ticket,
     expires: u64,
@@ -284,12 +313,22 @@ fn values(v: &SessionValues) -> Value {
     serde_json::from_str(&render::values(v, None)).expect("encoded session")
 }
 impl Tab {
-    pub(super) fn new(scope: Option<Guide>) -> Self {
-        Self {
-            scope: scope.map(|g| g.boundary),
-            stage: scope.map_or(0, |g| g.state),
-            device: scope.map(|g| g.device),
+    pub(super) fn new(launch: Launch) -> Self {
+        let mut tab = Self {
+            launch,
             ..Default::default()
+        };
+        if let Launch::Guide(guide) = launch {
+            tab.stage = guide.state;
+            tab.device = Some(guide.device);
+        }
+        tab
+    }
+    fn browse(device: [u8; 16], resume: Option<Guide>) -> Self {
+        Self {
+            device: Some(device),
+            resume,
+            ..Self::default()
         }
     }
     fn snapshot(&mut self, view: View) -> Answer {
@@ -322,7 +361,7 @@ impl Tab {
         let windows = WindowsRules::default();
         let mut rules = edit::review::CalendarRules::new(&windows);
         for (i, r) in view.rows.iter().enumerate() {
-            if self.scope.is_none_or(|limit| r.row.key.0 <= limit) {
+            if !matches!(self.launch, Launch::Guide(guide) if r.row.key.0 > guide.boundary) {
                 self.allowed.insert(r.row.id);
             }
             let id = r.row.id;
@@ -333,13 +372,24 @@ impl Tab {
                 (false, None)
             };
             sessions.push(json!({"handle":reference(Target::Session(id))?,"parent":r.row.revision.to_string(),
-                "allowed":allowed,"fixed":fixed,"zone":zone,"offers":offers.remove(&id).unwrap_or_default()}));
+                "allowed":allowed,"fixed":fixed,"zone":zone,
+                "zoned":([r.row.values.start.as_ref(),r.row.values.end.as_ref()].map(|p|p.is_some_and(|p|p.zone.is_some()))),
+                "offers":offers.remove(&id).unwrap_or_default()}));
         }
         self.handles = handles;
         self.device = Some(view.device());
+        self.version = Some(view.report.version);
+        self.batches = view.report.batches.len();
         let data: Value = serde_json::from_str(&render::payload(&view.report)).map_err(|_| BUSY)?;
+        let destination = match self.launch {
+            Launch::Page(name) => name,
+            _ => "overview",
+        };
         Ok(
-            json!({"data":data,"games":games,"sessions":sessions,"restricted":self.scope.is_some(),"stage":self.stage,"own":self.own,
+            json!({"data":data,"games":games,"sessions":sessions,"restricted":self.mode()==Mode::Guide,"stage":self.stage,"own":self.own,
+            "destination":destination,
+            "resume":self.resume.is_some_and(|guide| view.rows.iter()
+                .any(|r| r.row.key.0<=guide.boundary && crate::storage::schema::history::review::eligibility(&r.row.values,r.row.presentation.excluded)=="ready")),
             "system":crate::storage::schema::locale::windows(0)}),
         )
     }
@@ -362,8 +412,7 @@ impl Tab {
         }
         // A new draft also invalidates a previous confirmation if it still
         // needs a choice of UTC offset. Submitted receipts remain queryable.
-        self.requests
-            .retain(|b| matches!(b.ticket.status(), Outcome::Saved(_) | Outcome::Uncertain));
+        self.discard_drafts();
         let intent = match (target, d.op) {
             (Target::Session(s), Op::Session(action)) => Intent::Session(s, d.parent, action),
             (Target::Game(app), Op::Policy(value)) => Intent::Game(app, d.parent, value),
@@ -399,8 +448,7 @@ impl Tab {
                 total: chunk.total,
                 ..Default::default()
             };
-            self.requests
-                .retain(|r| matches!(r.ticket.status(), Outcome::Saved(_) | Outcome::Uncertain));
+            self.discard_drafts();
         }
         let mut pending = std::mem::take(&mut self.pending);
         if pending.expires <= now
@@ -433,6 +481,8 @@ impl Tab {
                 return Err(INVALID);
             }
         }
+        // Replacing a selection cannot change an already scoped operation.
+        self.scope = None;
         self.pending = pending;
         Ok(json!({"received":self.pending.members.len()}))
     }
@@ -449,10 +499,9 @@ impl Tab {
             return Err(CONFLICT);
         }
         let pending = std::mem::take(&mut self.pending);
-        self.requests
-            .retain(|r| matches!(r.ticket.status(), Outcome::Saved(_) | Outcome::Uncertain));
+        self.discard_drafts();
         let op = if let Some(i) = input.group {
-            if input.action != "undo" || self.scope.is_some() && !self.own.contains(&i) {
+            if input.action != "undo" || self.mode() == Mode::Guide && !self.own.contains(&i) {
                 return Err(DENIED);
             }
             Review::Undo(i)
@@ -467,7 +516,7 @@ impl Tab {
                 .collect();
             match input.action.as_str() {
                 "confirm" => Review::Confirm(items),
-                "calendar" if self.scope.is_none() => Review::Calendar(items),
+                "calendar" if self.mode() != Mode::Guide => Review::Calendar(items),
                 _ => return Err(DENIED),
             }
         };
@@ -491,6 +540,7 @@ impl Tab {
             self.requests.pop_front();
         }
         self.requests.push_back(Binding {
+            scope: self.scope.as_ref().map(|s| s.key.clone()),
             pair,
             ticket: Ticket::new(preview.plan, request),
             expires: now + 120_000,
@@ -523,6 +573,7 @@ impl Server {
         let Job {
             key,
             csrf,
+            action,
             command,
             reply,
         } = job;
@@ -532,12 +583,29 @@ impl Server {
         let result = (|| -> Answer {
             let tab = s.authorize(&key, &csrf)?;
             let mut tab = tab.lock().map_err(|_| BUSY)?;
+            tab.permit(&command, action.as_deref())?;
+            if let Command::Resume = command {
+                let guide = tab.resume.ok_or(DENIED)?;
+                if tab.mode() != Mode::Browse || !authorized() {
+                    return Err(DENIED);
+                }
+                // Only the same deferred range may be reopened. Never widen
+                // it to include estimates added after the initial sync.
+                let mut db = Store::open_write(parent).map_err(|_| BUSY)?;
+                let next = db.guide_target(true).map_err(|_| BUSY)?.ok_or(CONFLICT)?;
+                if next.state != 2 || next.device != guide.device || next.boundary != guide.boundary
+                {
+                    return Err(CONFLICT);
+                }
+                return s.rotate(&key, Tab::new(Launch::Guide(next)));
+            }
             if let Command::Guide(state) = command {
-                if tab.scope.is_none() || !authorized() {
+                if tab.mode() != Mode::Guide || !authorized() {
                     return Err(DENIED);
                 }
                 let mut w = Store::open_write(parent).map_err(|_| BUSY)?;
-                if tab.device != w.state().ok().map(|s| s.device_id) {
+                let device = w.state().map_err(|_| BUSY)?.device_id;
+                if tab.device != Some(device) || !authorized() {
                     return Err(DENIED);
                 }
                 if tab.stage != 0 {
@@ -548,20 +616,28 @@ impl Server {
                         w.guide(state).map_err(|_| BUSY)?;
                     }
                 }
-                s.access().tabs.remove(&key);
-                return Ok(json!({"closed":true}));
+                let resume = match tab.launch {
+                    Launch::Guide(g) if state == 2 && tab.stage != 0 => Some(g),
+                    _ => None,
+                };
+                return s.rotate(&key, Tab::browse(device, resume));
             }
-            let touch = matches!(
-                command,
-                Command::Snapshot(true)
-                    | Command::Preview(_)
-                    | Command::Review(_)
-                    | Command::Commit(_)
-            );
+            let touch = matches!(command, Command::Snapshot(true));
             let mut response = match command {
-                Command::Guide(_) => unreachable!(),
+                Command::Begin(input) => tab.begin(input, s.now())?,
+                Command::Cancel => {
+                    tab.cancel();
+                    json!({"cancelled":true})
+                }
+                Command::Guide(_) | Command::Resume => unreachable!(),
+                Command::Preferences(change) => {
+                    if tab.mode() == Mode::Guide || !authorized() {
+                        return Err(DENIED);
+                    }
+                    change.process(parent, tab.device, authorized)?
+                }
                 Command::Wallpaper(req) => {
-                    if tab.scope.is_some() || !authorized() {
+                    if tab.mode() == Mode::Guide || !authorized() {
                         return Err(DENIED);
                     }
                     let device = tab.device;
@@ -569,11 +645,11 @@ impl Server {
                         .process(req, parent, device, s.now(), authorized)?
                 }
                 Command::Language(locale) => {
-                    if tab.scope.is_some() || !authorized() {
+                    if tab.mode() == Mode::Guide || !authorized() {
                         return Err(DENIED);
                     }
                     let mut w = Store::open_write(parent).map_err(|_| BUSY)?;
-                    if tab.device != w.state().ok().map(|s| s.device_id) {
+                    if tab.device != w.state().ok().map(|s| s.device_id) || !authorized() {
                         return Err(DENIED);
                     }
                     w.language(locale).map_err(|_| BUSY)?;
@@ -582,13 +658,24 @@ impl Server {
                 }
                 Command::Select(chunk) => tab.select(chunk, s.now())?,
                 Command::Snapshot(_) | Command::Preview(_) | Command::Review(_) => {
-                    if tab.scope.is_some() && matches!(command, Command::Preview(_)) {
-                        return Err(DENIED);
-                    }
                     let cal = request.calendar;
                     let mut store = Store::open_read_only(parent).map_err(|_| BUSY)?;
                     let view = edit::capture(&mut store, request).map_err(|_| BUSY)?;
                     drop(store);
+                    if matches!(command, Command::Review(_))
+                        && tab.mode() == Mode::Guide
+                        && tab.version != Some(view.report.version)
+                    {
+                        return Err(STALE);
+                    }
+                    if !matches!(command, Command::Snapshot(_))
+                        && tab
+                            .scope
+                            .as_ref()
+                            .is_some_and(|s| s.version != view.report.version)
+                    {
+                        return Err(STALE);
+                    }
                     if let Command::Review(d) = command {
                         tab.review(view, d, cal, s.now(), epoch)?
                     } else if let Command::Preview(d) = command {
@@ -608,6 +695,9 @@ impl Server {
                         .iter_mut()
                         .find(|b| b.pair.request == pair.request && b.pair.preview == pair.preview)
                         .ok_or(DENIED)?;
+                    if commit && action != binding.scope {
+                        return Err(DENIED);
+                    }
                     let prior = binding.ticket.status();
                     let outcome = if commit && matches!(prior, Outcome::Queued) {
                         binding.ticket.execute(parent, &authorized, &|| {
@@ -623,7 +713,15 @@ impl Server {
                                 binding.published = Some(publish());
                             }
                             let published = binding.published;
-                            if tab.scope.is_some()
+                            let saved_scope = binding.scope.clone();
+                            if tab
+                                .scope
+                                .as_ref()
+                                .is_some_and(|s| Some(&s.key) == saved_scope.as_ref())
+                            {
+                                tab.cancel();
+                            }
+                            if tab.mode() == Mode::Guide
                                 && let Some(n) = r.object
                             {
                                 tab.own.insert((n - 1) as usize);
@@ -652,16 +750,17 @@ impl Server {
                         Outcome::Executing | Outcome::Uncertain => json!({"status":"checking"}),
                     }
                 }
-                Command::Check => return Err(INVALID),
+                Command::Check | Command::Activity => return Err(INVALID),
                 Command::Rebuild => json!({"published":publish()}),
             };
             let mut access = s.access();
             let g = access.tabs.get_mut(&key).ok_or(LOCKED)?;
             let now = s.now();
             if touch {
-                g.touch(now);
+                g.touch(now)?;
             }
-            response["remaining"] = json!(g.expires.saturating_sub(now));
+            g.mode = tab.mode();
+            g.stamp(&mut response, now);
             Ok(response)
         })();
         let _ = reply.try_send(result);

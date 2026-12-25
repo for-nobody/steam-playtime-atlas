@@ -13,6 +13,7 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
             AuthAction::Read { table_name, .. } => matches!(
                 table_name,
                 "display_settings"
+                    | "interface_settings"
                     | "wallpaper"
                     | "review_batches"
                     | "review_members"
@@ -71,6 +72,17 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
                                 "locale" | "guide" | "boundary" | "blur" | "opacity"
                             )
                             | ("wallpaper", "image")
+                            | (
+                                "interface_settings",
+                                "ask"
+                                    | "hint_seen"
+                                    | "theme"
+                                    | "accent"
+                                    | "glow"
+                                    | "shield"
+                                    | "motion"
+                                    | "parallax"
+                            )
                             | ("settings", "prefer_tray" | "launch_at_login")
                             | (
                                 "open_sessions",

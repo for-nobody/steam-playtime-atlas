@@ -34,7 +34,8 @@ const APPLICATION_ID: i64 = 0x5350_4154; // SPAT
 pub(crate) mod locale;
 #[path = "schema/preferences.rs"]
 pub(crate) mod preferences;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
+const INTERFACE: &str = include_str!("schema_v3.sql");
 const INCREMENT: &str = include_str!("schema_v2.sql");
 const DDL: &str = include_str!("schema_v1.sql");
 const MAX_HISTORY_PAGE: u16 = 256;
@@ -141,8 +142,16 @@ impl Store {
     }
     #[cfg(test)]
     pub(crate) fn test_initialize_v1(parent: &Path) -> Result<Self, StoreIssue> {
+        Self::test_legacy(parent, create_v1)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_legacy(
+        parent: &Path,
+        create: fn(&Transaction<'_>) -> Result<(), SqlError>,
+    ) -> Result<Self, StoreIssue> {
         let mut database =
-            bootstrap::initialize(parent, create_v1, |db| Ok(verify_schema(db).is_ok()))
+            bootstrap::initialize(parent, create, |db| Ok(verify_schema(db).is_ok()))
                 .map_err(bootstrap_issue)?;
         authorization::install(&mut database.connection, false)?;
         Ok(Self {
@@ -195,7 +204,7 @@ impl Store {
                 }
             })?;
         }
-        if !read_only && schema_version(&database.connection)? == 1 {
+        if !read_only && schema_version(&database.connection)? < SCHEMA_VERSION {
             migrate(&mut database.connection, |_| Ok(()))?;
         }
         authorization::install(&mut database.connection, read_only)?;
@@ -236,6 +245,9 @@ impl Store {
         }
         if before == next {
             return Ok(());
+        }
+        if before.0 != next.0 && schema_version(&tx)? >= 3 {
+            tx.execute("UPDATE interface_settings SET ask=0 WHERE singleton=1", [])?;
         }
         let updated = tx.execute(
             "UPDATE settings SET prefer_tray=?1,launch_at_login=?2 WHERE singleton=1",
@@ -580,9 +592,15 @@ fn insert_point(tx: &Transaction<'_>, point: Option<&Endpoint>) -> Result<Option
 }
 
 pub(super) fn create_schema(tx: &Transaction<'_>) -> Result<(), SqlError> {
+    create_v2(tx)?;
+    add_interface(tx)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+}
+
+pub(crate) fn create_v2(tx: &Transaction<'_>) -> Result<(), SqlError> {
     create_v1(tx)?;
     extend_schema(tx)?;
-    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+    tx.pragma_update(None, "user_version", 2)
 }
 
 pub(crate) fn create_v1(tx: &Transaction<'_>) -> Result<(), SqlError> {
@@ -605,6 +623,15 @@ fn extend_schema(tx: &Transaction<'_>) -> Result<(), SqlError> {
     Ok(())
 }
 
+fn add_interface(tx: &Transaction<'_>) -> Result<(), SqlError> {
+    tx.execute_batch(INTERFACE)?;
+    tx.execute(
+        "INSERT INTO interface_settings VALUES(1,0,0,0,?1,45,0,1,1)",
+        [0x0067B9],
+    )?;
+    Ok(())
+}
+
 fn schema_version(db: &Connection) -> Result<i64, StoreIssue> {
     Ok(db.pragma_query_value(None, "user_version", |r| r.get(0))?)
 }
@@ -615,9 +642,13 @@ pub(crate) fn migrate(
 ) -> Result<(), StoreIssue> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     verify_schema(&tx)?;
-    if schema_version(&tx)? == 1 {
+    let version = schema_version(&tx)?;
+    if version < SCHEMA_VERSION {
         verification::verify_contents(&tx).map_err(|_| StoreIssue::InvalidMetadata)?;
-        extend_schema(&tx)?;
+        if version == 1 {
+            extend_schema(&tx)?;
+        }
+        add_interface(&tx)?;
         gate(1)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         gate(2)?;
@@ -644,15 +675,15 @@ fn verify_schema(db: &Connection) -> Result<(), StoreIssue> {
         return Err(StoreIssue::ForeignDatabase);
     }
     let version = pragma("user_version")?;
-    if !matches!(version, 1 | SCHEMA_VERSION) {
+    if !(1..=SCHEMA_VERSION).contains(&version) {
         return Err(StoreIssue::UnsupportedSchemaVersion);
     }
     // Compare the version's catalog definitions with the exact definitions used
     // for creation. This catches a missing constraint even if its table remains.
     let mut expected = BTreeMap::new();
-    let extra = if version == 1 { "" } else { INCREMENT };
-    for object in [DDL, extra]
+    for object in [DDL, INCREMENT, INTERFACE]
         .into_iter()
+        .take(version as usize)
         .flat_map(|ddl| ddl.split("-- object ").skip(1))
     {
         let (header, sql) = object.split_once('\n').expect("schema entry has SQL");
@@ -693,10 +724,20 @@ fn verify_schema(db: &Connection) -> Result<(), StoreIssue> {
         [],
         |row| row.get(0),
     )?;
-    if version == SCHEMA_VERSION
+    if version >= 2
         && !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM display_settings JOIN wallpaper USING(singleton)
           WHERE singleton=1 AND boundary<=coalesce((SELECT max(history_seq) FROM sessions),0))",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(StoreIssue::InvalidMetadata);
+    }
+    if version >= 3
+        && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM interface_settings JOIN settings USING(singleton)
+             WHERE singleton=1 AND ask+prefer_tray<=1)",
             [],
             |r| r.get::<_, bool>(0),
         )?

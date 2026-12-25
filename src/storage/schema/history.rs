@@ -288,7 +288,7 @@ impl Store {
         {
             return Err(StoreIssue::NoChange);
         }
-        if operation == Operation::SetExcluded && super::schema_version(&tx)? == 2 {
+        if operation == Operation::SetExcluded && super::schema_version(&tx)? >= 2 {
             tx.execute("INSERT INTO calendar_segments SELECT ?1,starts,ends,minutes FROM calendar_segments WHERE value_id=?2",params![after,head.value])?;
         }
         let data_version = request.record(&tx)?;

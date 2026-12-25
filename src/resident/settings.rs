@@ -19,20 +19,43 @@ pub(crate) enum Registration {
     Different,
 }
 
-pub(crate) fn preference(parent: &Path) -> Result<bool, StoreIssue> {
+/// The first two values preserve the v1/v2 prefer_tray encoding. Choosing at
+/// launch needs a distinct stored value, independent of registration at login.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LaunchPreference {
+    App,
+    Tray,
+    Ask,
+}
+
+impl TryFrom<u8> for LaunchPreference {
+    type Error = StoreIssue;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::App),
+            1 => Ok(Self::Tray),
+            2 => Ok(Self::Ask),
+            _ => Err(StoreIssue::InvalidMetadata),
+        }
+    }
+}
+
+pub(crate) fn preference(parent: &Path) -> Result<LaunchPreference, StoreIssue> {
     match Store::open_read_only(parent) {
-        Ok(store) => store.resident_preferences().map(|settings| settings.0),
-        Err(StoreIssue::NotInitialized) => Ok(false),
+        Ok(store) => LaunchPreference::try_from(store.launch_mode()?),
+        Err(StoreIssue::NotInitialized) => Ok(LaunchPreference::App),
         Err(issue) => Err(issue),
     }
 }
 
 pub(crate) fn write_default_tray(parent: &Path, enabled: bool) -> Result<(), Issue> {
+    write_mode(parent, u8::from(enabled))
+}
+
+pub(crate) fn write_mode(parent: &Path, mode: u8) -> Result<(), Issue> {
     let mut store = Store::open_write(parent).map_err(store_issue)?;
-    let before = store.resident_preferences().map_err(store_issue)?;
-    store
-        .set_resident_preferences(before, (enabled, before.1))
-        .map_err(store_issue)
+    store.set_launch_mode(mode).map_err(store_issue)
 }
 
 pub(crate) trait RegistrationStore {
@@ -47,6 +70,7 @@ pub(crate) fn read(parent: &Path, registry: &impl RegistrationStore) -> Result<S
     let registration_matches = registry.state()? == Registration::Exact;
     Ok(Settings {
         prefer_tray,
+        ask: store.launch_mode().map_err(store_issue)? == 2,
         launch_at_login,
         registration_matches,
         startup_allowed: if registration_matches {
@@ -62,11 +86,20 @@ pub(crate) fn update(
     registry: &impl RegistrationStore,
     action: Action,
 ) -> Result<(), Issue> {
-    let mut store = Store::open_write(parent).map_err(store_issue)?;
+    let store = Store::open_write(parent).map_err(store_issue)?;
+    update_in(store, parent, registry, action)
+}
+
+pub(crate) fn update_in(
+    mut store: Store,
+    parent: &Path,
+    registry: &impl RegistrationStore,
+    action: Action,
+) -> Result<(), Issue> {
     let before = store.resident_preferences().map_err(store_issue)?;
     match action {
         Action::PreferTray(enabled) => store
-            .set_resident_preferences(before, (enabled, before.1))
+            .set_launch_mode(u8::from(enabled))
             .map_err(store_issue),
         Action::LaunchAtLogin(enabled) => {
             let original = registry.state()?;
@@ -108,6 +141,10 @@ pub(crate) struct Registry {
 
 impl Registry {
     pub(crate) fn product() -> Result<Self, Issue> {
+        #[cfg(not(test))]
+        if crate::lifecycle::isolated::requested() {
+            return Err(Issue::Access);
+        }
         let path = std::env::current_exe().map_err(|_| Issue::Access)?;
         Ok(Self {
             key: RUN.into(),

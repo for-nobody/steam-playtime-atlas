@@ -2,7 +2,7 @@
 //! u32be width, u32be height, followed by tightly packed sRGB RGBA8 rows.
 use super::*;
 use crate::collection::incremental::Sha256;
-use crate::storage::schema::Store;
+use crate::storage::schema::{Store, preferences::Appearance};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -15,6 +15,7 @@ pub(super) enum Request {
         blur: u8,
         opacity: u8,
         clear: bool,
+        appearance: Option<Appearance>,
     },
     Append {
         offset: usize,
@@ -24,6 +25,7 @@ pub(super) enum Request {
         blur: u8,
         opacity: u8,
         digest: String,
+        appearance: Option<Appearance>,
     },
 }
 #[derive(Default)]
@@ -62,19 +64,21 @@ impl Upload {
         if now >= self.expires {
             *self = Self::default();
         }
-        let (blur, opacity, image) = match request {
+        let (blur, opacity, image, appearance) = match request {
             Request::Load {} => {
                 let db = Store::open_read_only(parent).map_err(|_| BUSY)?;
                 if Some(db.state().map_err(|_| BUSY)?.device_id) != device {
                     return Err(DENIED);
                 }
                 let prefs = db.display().map_err(|_| BUSY)?;
+                let (appearance, hint) = db.interface().map_err(|_| BUSY)?;
                 let image = db.wallpaper().map_err(|_| BUSY)?;
                 if let Some(v) = image.as_deref() {
                     validate(v)?;
                 }
                 return Ok(
-                    json!({"blur":prefs.blur,"opacity":prefs.opacity,"data":image.as_deref().map(hex)}),
+                    json!({"blur":prefs.blur,"opacity":prefs.opacity,"data":image.as_deref().map(hex),
+                        "appearance":appearance,"hintSeen":hint}),
                 );
             }
             Request::Append { offset, data } => {
@@ -103,14 +107,16 @@ impl Upload {
                 blur,
                 opacity,
                 clear,
+                appearance,
             } => {
                 *self = Self::default();
-                (blur, opacity, clear.then_some(None))
+                (blur, opacity, clear.then_some(None), appearance)
             }
             Request::Save {
                 blur,
                 opacity,
                 digest,
+                appearance,
             } => {
                 let bytes = std::mem::take(self).raster;
                 validate(&bytes)?;
@@ -121,18 +127,23 @@ impl Upload {
                 {
                     return Err(INVALID);
                 }
-                (blur, opacity, Some(Some(bytes)))
+                (blur, opacity, Some(Some(bytes)), appearance)
             }
         };
-        if blur > 40 || !(45..=95).contains(&opacity) {
+        if blur > 40 || !(45..=95).contains(&opacity) || appearance.is_some_and(|a| !a.valid()) {
             return Err(INVALID);
         }
         let mut db = Store::open_write(parent).map_err(|_| BUSY)?;
         if Some(db.state().map_err(|_| BUSY)?.device_id) != device || !authorized() {
             return Err(DENIED);
         }
-        db.appearance(blur, opacity, image.as_ref().map(Option::as_deref))
-            .map_err(|_| BUSY)?;
+        db.appearance(
+            blur,
+            opacity,
+            image.as_ref().map(Option::as_deref),
+            appearance,
+        )
+        .map_err(|_| BUSY)?;
         Ok(json!({"saved":true}))
     }
 }

@@ -148,33 +148,46 @@ pub(crate) fn payload(r: &Report) -> String {
 pub(crate) fn html(report: &Report) -> String {
     document(&payload(report))
 }
+// The offline document and loopback shell must use the same dependencies in
+// the same order. Only the loopback shell appends the editor and its styles.
+pub(crate) const STYLE: &str = include_str!("style.css");
+pub(crate) const SCRIPT: &str = concat!(
+    "const AppVersion='",
+    env!("CARGO_PKG_VERSION"),
+    "';\n",
+    "const Messages=",
+    include_str!("../messages.json"),
+    ";\n",
+    include_str!("i18n.js"),
+    "\n",
+    include_str!("analytics.js"),
+    "\n",
+    include_str!("review.js"),
+    "\n",
+    include_str!("background.js"),
+    "\n",
+    include_str!("app.js")
+);
+
 pub(crate) fn document(data: &str) -> String {
+    let fallback = crate::storage::schema::locale::TAGS
+        .iter()
+        .enumerate()
+        .map(|(i, tag)| {
+            let text = crate::storage::schema::locale::text(i, "report.enableScripts");
+            format!(r#"<p lang="{tag}">{text}</p>"#)
+        })
+        .collect::<String>();
     format!(
         r#"<!doctype html><!--PlaytimeAtlas format-1--><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Playtime Atlas</title><style>{}</style></head>
-<body><div id="wall"></div><div id="light"></div><header></header><main tabindex="-1">请启用 JavaScript 或重新生成报告。請啟用 JavaScript 或重新產生報告。Enable JavaScript or regenerate this report. JavaScript を有効にするか、レポートを再生成してください。</main><footer></footer>
-<script id="snapshot" type="application/json">{}</script>
+<title>Playtime Atlas</title><style>{STYLE}</style></head>
+<body><div id="wall"></div><div id="light"></div><header></header><main tabindex="-1">{fallback}</main><footer></footer>
+<script id="snapshot" type="application/json">{data}</script>
 <script>(()=>{{"use strict";
-{}
-{}
+{SCRIPT}
 mount(null);
-}})();</script></body></html>"#,
-        include_str!("style.css"),
-        data,
-        concat!(
-            "const Messages=",
-            include_str!("../messages.json"),
-            ";\n",
-            include_str!("i18n.js"),
-            "\n",
-            include_str!("analytics.js"),
-            "\n",
-            include_str!("review.js"),
-            "\n",
-            include_str!("background.js")
-        ),
-        include_str!("app.js")
+}})();</script></body></html>"#
     )
 }

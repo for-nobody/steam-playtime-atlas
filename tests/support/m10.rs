@@ -329,11 +329,21 @@ fn m10c_scale() -> io::Result<()> {
 }
 
 fn browser(case: &str) -> io::Result<()> {
-    use report::{publish::Publisher, server::Server};
+    use report::{
+        publish::Publisher,
+        server::{Launch, Server},
+    };
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
     let (f, mut w) = setup()?;
     match case {
+        "preferences" => {
+            let mut item = row(1, 0, 0, 3600 * US);
+            for endpoint in [&mut item.values.start, &mut item.values.end] {
+                endpoint.as_mut().unwrap().source = TimeSource::Observed;
+            }
+            w.append_original(&item).unwrap();
+        }
         "calendar" => {
             let mut rows = [row(1, 0, 0, 5400 * US), row(2, 1, 2700 * US, 7200 * US)];
             for session in &mut rows {
@@ -384,11 +394,12 @@ fn browser(case: &str) -> io::Result<()> {
         _ => q2(&mut w),
     }
     w.language(1).unwrap();
+    let original_state = w.state().unwrap();
     let cal = Calendar::default();
     let path = f.parent();
     let mut publisher = Publisher::default();
     let target = publisher.publish(&path, req(&cal), true).unwrap();
-    let (server, first) = Server::start(|| {}).unwrap();
+    let (server, first) = Server::launch(|| {}, Launch::Explicit).unwrap();
     let mut child = Command::new("node")
         .arg("tests/report/m10.cjs")
         .arg(case)
@@ -416,23 +427,24 @@ fn browser(case: &str) -> io::Result<()> {
     while start.elapsed() < Duration::from_secs(150) {
         if let Ok(event) = rx.try_recv() {
             let answer = match event.as_str() {
-                "open" => server.issue().unwrap(),
+                "open" => server.issue_as(Launch::Explicit).unwrap(),
                 "rebuild" => {
                     publisher.publish(&path, req(&cal), true).unwrap();
                     "ok".into()
                 }
-                "other" => {
-                    let (s, url) = Server::start(|| {}).unwrap();
+                "other" | "browse" => {
+                    let scope = if event == "browse" {
+                        Launch::Browse
+                    } else {
+                        Launch::Explicit
+                    };
+                    let (s, url) = Server::launch(|| {}, scope).unwrap();
                     alternate = Some(s);
                     url
                 }
-                "guide" => {
-                    let url = server.issue().unwrap();
-                    server
-                        .restrict(&url, w.guide_target(true).unwrap().unwrap())
-                        .unwrap();
-                    url
-                }
+                "guide" => server
+                    .issue_as(Launch::Guide(w.guide_target(true).unwrap().unwrap()))
+                    .unwrap(),
                 "new" => {
                     w.test_report_batch(&[row(5, 1, 10200 * US, 11000 * US)])
                         .unwrap();
@@ -494,10 +506,18 @@ fn browser(case: &str) -> io::Result<()> {
     drop(held);
     std::fs::remove_file(&target)?;
     assert!(done && status.success(), "{case}");
+    if case == "preferences" {
+        assert!(w.state().unwrap() == original_state);
+        assert_eq!(w.launch_mode().unwrap(), 0);
+        assert_eq!(w.resident_preferences().unwrap(), (false, false));
+        assert!(w.interface().unwrap().1);
+        assert_eq!(w.display().unwrap().locale, 4);
+        assert_eq!(w.display().unwrap().guide, 0);
+    }
     assert_eq!(
         writer::count(&mut w, "revisions"),
         match case {
-            "s3" | "wall" | "authority" => 0,
+            "s3" | "wall" | "authority" | "preferences" => 0,
             "languages" => 32,
             "calendar" => 12,
             "s4" => 6144,
@@ -511,6 +531,10 @@ fn browser(case: &str) -> io::Result<()> {
 #[test]
 fn m10e_wallpaper() -> io::Result<()> {
     browser("wall")
+}
+#[test]
+fn m11f_preferences() -> io::Result<()> {
+    browser("preferences")
 }
 #[test]
 fn m10_calendar_visibility() -> io::Result<()> {

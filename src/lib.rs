@@ -43,8 +43,8 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// Only the default one-shot launch requests a browser after a successful refresh.
-    pub fn opens_offline_report(self) -> bool {
+    /// Only the default foreground launch opens a page after a one-shot refresh.
+    pub fn opens_after_refresh(self) -> bool {
         self == Self::DefaultLaunch
     }
 }
@@ -199,7 +199,7 @@ mod tests {
             for prefer_tray in [false, true] {
                 let mut calls = Vec::new();
                 let response = dispatch(args.iter().map(OsString::from), prefer_tray, |mode| {
-                    calls.push((mode, mode.opens_offline_report()));
+                    calls.push((mode, mode.opens_after_refresh()));
                     Err(ExecutionError::NotImplemented)
                 });
                 if args.is_empty() && prefer_tray {

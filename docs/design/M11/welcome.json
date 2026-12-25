@@ -1,0 +1,68 @@
+{
+  "fixture": "M11 welcome example",
+  "firstDay": "2026-12-14",
+  "timeZoneMinutes": 600,
+  "games": [
+    "XXGame A",
+    "XXGame B",
+    "XXGame C",
+    "XXGame D"
+  ],
+  "minutesByDay": [
+    [
+      90,
+      40,
+      0,
+      0
+    ],
+    [
+      130,
+      0,
+      30,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      75,
+      90,
+      45,
+      0
+    ],
+    [
+      150,
+      75,
+      0,
+      30
+    ],
+    [
+      200,
+      65,
+      60,
+      50
+    ],
+    [
+      115,
+      70,
+      50,
+      35
+    ]
+  ],
+  "rule": "Each non-zero cell is one non-overlapping session, consecutive from 09:00 in game order. Synthetic whole-session offset evidence supplied.",
+  "expected": {
+    "games": 4,
+    "sessions": 18,
+    "days": 6,
+    "totalMinutes": 1400,
+    "gameMinutes": [
+      760,
+      340,
+      185,
+      115
+    ]
+  }
+}

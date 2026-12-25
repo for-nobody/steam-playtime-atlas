@@ -24,6 +24,8 @@ mod commit_worker;
 mod desktop;
 #[path = "support/m10_startup.rs"]
 mod m10_startup;
+#[path = "support/m11_smoke.rs"]
+mod m11_smoke;
 #[path = "support/m9_resources.rs"]
 mod m9_resources;
 #[path = "support/recovery_child.rs"]
@@ -755,7 +757,7 @@ fn m7i_short_and_rebuild_are_isolated() -> io::Result<()> {
     let db = store.test_connection();
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
         .unwrap();
-    db.execute_batch("PRAGMA user_version=3").unwrap();
+    db.execute_batch("PRAGMA user_version=4").unwrap();
     drop(store);
     let failure = product()?;
     assert_eq!(failure.status.code(), Some(1));

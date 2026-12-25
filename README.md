@@ -1,26 +1,34 @@
 # Steam Playtime Atlas
 
-A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite storage. It builds a private, self-contained HTML report and supports local editing on explicit request. [Implementation and acceptance status](docs/tasks/README.md)
+Track Steam playtime on Windows 11 x64. Atlas reads local Steam logs, keeps an encrypted history on your PC and builds a self-contained HTML report. Overlapping games count once in the overall total.
 
-## 1.1.0 · Local test candidate / 本机测试候选
+在 Windows 11 x64 上用本地 Steam 日志记录游玩时间。历史保存在本机加密库中，可按游戏、日期和场次查看。多款游戏同时运行时，总时长只计算一次。
 
-**The published download below is still v1.0.0.** Version 1.1.0 adds single-tab history review, per-session and batch confirmation, whole-batch undo, historical calendar allocation and four display languages. The offline report and full local editor remember backgrounds separately. [Four-language guide](docs/design/M10/QUICKSTART.md) · [Changes and known limits](docs/design/M10/RELEASE_NOTES.md)
+## Download · 下载 v1.0.0
 
-**1.1.0 尚未发布。** 默认双击后，首次有可确认的历史时会在同一标签中显示向导。可稍后继续，或按游戏和当地开始日选择场次，预览去重总量、重叠和分日变化，再确认或整批撤销。缺少可靠时区依据时可只计入总量。从托盘或 `--dashboard` 进入完整编辑。界面支持简体中文、繁體中文、English、日本語。
+**[Windows x64 ZIP](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SteamPlaytimeAtlas-v1.0.0-windows-x64.zip)** · [SHA256SUMS.txt](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SHA256SUMS.txt) · [Release notes / 发布说明](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.0.0) · [v1.0.0 guide / 使用说明](docs/design/M9/QUICKSTART.md)
 
-**已确认但时间轴为空**　请检查概览中的累计时长和未分日提示。旧版若只确认了总量，运行 `PlaytimeAtlas.exe --dashboard`，在概览或单款游戏的场次页点「补充分日并预览」，核对每组的整场时区或固定偏移，取消不确定的场次，再确认。支持整批撤销，起止时间和总量保持不变。若记录在过去的周，可点「查看最近有记录的一周」。
+Extract the ZIP and double-click `PlaytimeAtlas.exe` to sync and view the report. In v1.0.0, use `--dashboard` to edit existing history. **The HTML file contains readable personal history. Keep it private.**
 
-**Before testing, exit the old app and back up the entire data folder.** The first write upgrades the database. Version 1.0 cannot read it afterwards.
+解压后双击 `PlaytimeAtlas.exe` 同步并查看报告。公开版 v1.0.0 可用 `--dashboard` 编辑已有历史。**HTML 包含明文游玩记录，请勿公开。**
 
-**试用前请先退出旧版并备份整个 `%LOCALAPPDATA%\SteamPlaytimeAtlas`。** 同一份备份中的 `playtime.db` 与 `playtime.key` 需要成对保留。首次写入会升级数据库，旧版无法直接打开升级后的库。回退需恢复升级前的配对备份，之后的更改会丢失。
+## v1.1.1 candidate · 新版候选
 
-## Quick start · 已发布版本 v1.0.0
+The following instructions apply to the v1.1.1 source. The current public download above is v1.0.0. 本节介绍仓库中的 v1.1.1，正式下载仍为上方的 v1.0.0。
 
-**[Download v1.0.0 / 下载 Windows 11 x64 ZIP](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SteamPlaytimeAtlas-v1.0.0-windows-x64.zip)** · [SHA256SUMS.txt](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SHA256SUMS.txt) · [Release notes / 发布说明](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.0.0) · [MIT](LICENSE) · [User guide / 使用说明](docs/design/M9/QUICKSTART.md)
+**Before upgrading**, exit all instances and back up the entire `%LOCALAPPDATA%\SteamPlaytimeAtlas` folder, preserving permissions. Keep `playtime.db` and `playtime.key` together. The key is protected by Windows DPAPI. Restore under the same Windows account on the same PC. An older app cannot open the migrated database. Rolling back requires restoring the complete pre-upgrade backup and loses later changes.
 
-Extract the Windows ZIP to a local folder. Double-click `PlaytimeAtlas.exe` for a one-time sync and report with the default settings. Use `--tray` for continuous collection and `--dashboard` to edit an existing history. The HTML report contains **unencrypted personal history**. Keep it private.
+**升级前请退出全部实例，保留权限并备份整个 `%LOCALAPPDATA%\SteamPlaytimeAtlas`。** 同一份备份里的 `playtime.db` 和 `playtime.key` 必须成对保留。密钥由 Windows DPAPI 保护，请在原机原账户恢复。旧版无法打开迁移后的库，回退需要恢复升级前的完整备份，后续修改会丢失。
 
-将 Windows 压缩包解压到本地。初始设置下，双击 `PlaytimeAtlas.exe` 同步并打开报告。需要常驻时用 `--tray`，首次同步后可用 `--dashboard` 编辑。**HTML 含明文个人历史，请勿公开。**
+1. **Open the app.** Extract the ZIP and double-click `PlaytimeAtlas.exe`. Review the first import or defer it. A single tab opens the overview after a one-time sync.
+2. **Check or correct a session.** Open **Sessions**, expand a row or fill in a missing time, review the automatic preview and confirm. Bulk actions have their own selection and undo. A time interval with an uncertain local date can still count toward the total.
+3. **Choose how to run.** Under **Settings → General**, you can opt into the startup chooser or background collection. Starting at sign-in is separate. Closing the last local tab normally ends an on-demand session. The standalone `Dashboard.html` is a read-only copy with **unencrypted history**.
+
+1. **打开应用。** 解压并双击 `PlaytimeAtlas.exe`。首次可确认导入或留待稍后处理。按需模式同步一次，随后在同一标签查看概览。
+2. **修改场次。** 打开「场次记录」，展开一场或直接补填缺项，核对自动预览后确认。多场操作进入「批量管理」，可整批撤销。已计入总量但未出现在日历中的记录，请检查分日依据和所选周。
+3. **选择启动方式。** 在「设置 → 常规 → 双击程序时」可改为「启动时让我选择」或「在后台运行」。登录启动需单独开启。按需模式通常在最后一个本机页面关闭后退出。单独打开的 `Dashboard.html` 是**含明文历史的只读快照**。
+
+[简体中文 · 繁體中文 · English · 日本語](docs/design/M11/QUICKSTART.md) · [Changes and limits / 更新与限制](docs/design/M11/RELEASE_NOTES.md) · [Build and verification / 构建与验证](docs/design/M11/RELEASE.md) · [Task status / 开发进度](docs/tasks/README.md)
 
 ## Development and verification history · 开发与验收记录
 
@@ -148,7 +156,7 @@ The internal engine preserves uncertain endings and requires an explicit decisio
 & .\target\release\PlaytimeAtlas.exe --tray
 ```
 
-Open the notification-area menu to sync, pause, resume or exit. Resuming reads the portions of both Steam logs that are still available. Pause applies to the current resident session. Safe exit releases the watcher and process waits and preserves unfinished sessions. A repeat launch confirms the existing tray in the same interactive session. The instance owns writes to the current user's `%LOCALAPPDATA%\SteamPlaytimeAtlas`. First use initializes an empty data root. Normal operation requires no elevation. The two preferences for double-click and Windows sign-in are independent and off by default. Sign-in registration uses the current user's Run key only after an explicit menu action.
+Open the notification-area menu to sync, pause, resume or exit. Resuming reads the portions of both Steam logs that are still available. Pause applies to the current resident session. Safe exit releases the watcher and process waits and preserves unfinished sessions. A repeat tray launch confirms the existing tray in the same interactive session. The instance owns writes to the current user's `%LOCALAPPDATA%\SteamPlaytimeAtlas`. First use initializes an empty data root. Normal operation requires no elevation. Double-click opens the app by default. Sign-in registration is separate and uses the current user's Run key only after an explicit choice.
 
 The application uses a local named pipe for instance commands. `scripts/verify-m6.ps1` runs the automated suite on an isolated Windows host with offline dependencies. `-PauseForMonitor` adds a checkpoint for an independent observer. VM testing has ended. The remaining gaps cover a non-Windows build, account and session isolation, sign-in and startup policy, menu actions during a busy sync, and resource measurements. [Desktop tests and resource measurements](docs/tasks/complete_tasks/M6I_WINDOWS_VM_ACCEPTANCE.md#资源记录表)
 
@@ -172,7 +180,8 @@ Pass at most one exact, lowercase option. The table describes the current exit c
 | Execution failure | 1 | `EXECUTION_FAILED` on stderr |
 | Unknown, repeated, combined or extra arguments, including an empty string | 2 | `INVALID_ARGUMENT` on stderr |
 | `--tray`, or no arguments with the resident preference enabled | 0 | The first instance stays in the tray until safe exit. A later instance exits on confirmation. |
-| No arguments with resident preference off | 0 | Sync once and open a single history review tab if eligible. Otherwise open the offline report and exit |
+| No arguments, default settings | 0 | Sync once and open a single local tab. Stay available until the last session ends |
+| No arguments, startup chooser enabled | 0 | Open the app, view an existing offline report or cancel. A missing report returns 1 and `REPORT_UNAVAILABLE_OPEN_APP_FIRST` |
 | `--once` | 0 | Sync and refresh silently, regardless of resident preference |
 | `--report` | 0 | Rebuild from an existing readable store without checking Steam or opening a browser |
 | Report, browser or writer error | 1 | `REPORT_DATA_FAILED`, `REPORT_PUBLISH_FAILED`, `BROWSER_FAILED`, `WRITER_BUSY` or `SYNC_PAUSED` |
@@ -184,11 +193,11 @@ Open `%LOCALAPPDATA%\SteamPlaytimeAtlas\Dashboard.html` in a modern browser. The
 
 ### Edit a local record on Windows
 
-Run `PlaytimeAtlas.exe --dashboard` or select “打开本机编辑” in the tray. First sync if the store is missing. A standalone editor uses the existing encrypted store without discovering Steam. The tray owner accepts edits while paused and keeps collection paused. The list of errors above also applies to opening the editor. The offline HTML stays read-only.
+Double-click the app and open Sessions, or select “Manage sessions” in the tray. The explicit editor is also available with `PlaytimeAtlas.exe --dashboard`. First sync if the store is missing. A standalone editor uses the existing encrypted store without discovering Steam. The tray owner accepts edits while paused and keeps collection paused. The list of errors above also applies to opening the editor. The offline HTML stays read-only.
 
 On the records tab, expand an archived session. Edit local dates and times to the second, check UTC offsets and optionally explain the change. Preview the totals before confirming. You can undo a revision, decide a suggestion, exclude or restore a session or game, and change the game alias. A conflict keeps the draft for review. If a reply is lost, query the original result or reopen history. A saved change remains saved if report publication fails. Release the file lock and rebuild only.
 
-The first history review and full editing share a temporary IPv4 loopback listener. Review access is limited to its initial scope, confirmations and undoing its own batches. Each deliberate launch grants one tab 60 seconds to exchange a one-time URL fragment, which the page removes immediately. Browser history, extensions or launch tools may still see that fragment. Never share the launch URL. A tab keeps its credentials and drafts in memory. Refreshing requires a new launch. Inactivity expires after 10 minutes and renewal is limited to an hour in total. Close the current page using its button, or choose “结束全部编辑” in the tray. A lost tab may time out later.
+Local browsing, the first history review and editing share a temporary IPv4 loopback listener. Review access is limited to its initial scope, confirmations and undoing its own batches. Each deliberate launch grants one tab 60 seconds to exchange a one-time URL fragment, which the page removes immediately. Browser history, extensions or launch tools may still see that fragment. Never share the launch URL. A tab keeps its credentials and drafts in memory. Refreshing requires a new launch. Inactivity expires after 10 minutes and renewal is limited to an hour in total. Close the current page using its button, or choose “结束全部编辑” in the tray. A lost tab may time out later.
 
 ## What counts as playtime?
 
@@ -198,14 +207,14 @@ The timing engine pairs available Steam observations into sessions, preserves sh
 
 ## Offline workflow
 
-- **Run once** to reconcile Steam’s current and rotated logs with local history, refresh the report and exit.
+- **Run `--once`** to reconcile Steam’s current and rotated logs with local history, refresh the report and exit.
 - **Stay in the Windows tray** to follow log changes and capture process exits without a permanent application window.
 - **Open `Dashboard.html`** in a browser to explore a self-contained, offline snapshot. Use the overview, calendar, session records and settings tabs. Revision history is read-only.
 - **Keep the original record.** A correction adds a version with the previous and new values, the time of the change and an optional reason. Later scans leave that decision intact.
 
 ## Data stays on the PC
 
-The offline report needs no network access. A first-run review or an explicit local editing action starts a temporary loopback service. The offline report never connects to it. The collector reads Steam and Windows records in place and keeps structured session data without archiving the source logs.
+The offline report needs no network access. Opening the app for local browsing, history review or editing starts a temporary loopback service. The offline report never connects to it. The collector reads Steam and Windows records in place and keeps structured session data without archiving the source logs.
 
 > **The HTML report contains readable personal history.** Database encryption does not protect this file. Keep reports, keys, databases and real logs out of public repositories.
 
@@ -256,15 +265,15 @@ $LASTEXITCODE
 
 使用 `PlaytimeAtlas.exe --tray` 启动常驻，继续支持版本查询和只读核验。托盘提供立即同步、暂停、继续补读和安全退出。暂停仅持续到本次继续或退出，继续会补读仍保留的两份日志。首次显式启动可在当前用户的专属数据根建立加密库。无参数默认常驻和登录自启是两个独立开关，默认都关闭。单实例用本机命名管道确认，普通采集无需管理员权限。可查看离线报告、定位待确认场次，暂停期间仍可仅重建。
 
-默认常驻关闭时双击会同步并打开一个标签。首次有合格历史时进入受限核对，结束后留在同一页查看只读概览。完成后日常双击打开离线文件。`--once` 始终静默同步并刷新。已有托盘时由其串行处理，暂停中拒绝同步。`--report` 仅从已有库强制重建，不发现 Steam、不推进游标、不打开浏览器。运行 `PlaytimeAtlas.exe --dashboard` 或从托盘选择「打开本机编辑」。已有实例转给所有者在默认浏览器打开，独立实例仅打开已有库，最后一份资格结束后退出。缺库请先同步。暂停期间仍可编辑已归档场次。成功退出 0，执行失败 1，参数错误 2。缺库或读库失败、写入者忙及浏览器启动失败分别提示 `REPORT_DATA_FAILED`、`WRITER_BUSY` 和 `BROWSER_FAILED`。
+默认双击同步一次并打开本机页面。首次核对结束后或选择稍后时，在原标签继续浏览。启用「启动时让我选择」后可选择打开应用或仅查看已有的离线文件。已有托盘时由其处理，暂停中保持暂停。`--once` 静默同步并刷新，`--report` 从已有库重建且不发现 Steam。托盘「管理记录」直达场次，`--dashboard` 保留显式编辑入口。成功退出 0，执行失败 1，参数错误 2。缺库或读库失败、写入者忙及浏览器启动失败分别提示 `REPORT_DATA_FAILED`、`WRITER_BUSY` 和 `BROWSER_FAILED`。
 
-在「场次记录」展开一行，按秒修改时间、核对 UTC 偏移、选填原因，预览后确认。可查看历史、撤销、处理建议、排除或恢复场次和游戏、修改别名。遇到冲突请重新读取并核对草稿。回复丢失先查询原请求或重新打开历史。记录已保存但报告更新失败时，解除文件占用后仅重建。
+在「场次记录」展开一行，可按秒修改时间、选填原因。核对自动预览，必要时确认 UTC 偏移。可查看历史、撤销、处理建议、排除或恢复场次和游戏、修改别名。遇到冲突请重新读取并核对草稿。回复丢失先查询原请求或重新打开历史。记录已保存但报告更新失败时，解除文件占用后仅重建。
 
-首次前台向导和主动打开的本机编辑共用临时 IPv4 回环服务。向导的写入权限限于本次核对范围和本次批次撤销，独立 HTML 不连接该服务。一次性网址片段 60 秒内限一个标签兑换，页面立即清除片段，启动链路、浏览器历史或扩展仍可能看到它。请勿转发网址。授权和草稿仅存于页面内存，刷新后须重新进入。空闲 10 分钟到期，主动续期总计最长 60 分钟。可在页面关闭本标签编辑，或在托盘「结束全部编辑」。直接关浏览器可能延迟到超时回收。离线 HTML 始终只读。
+本机浏览、首次向导和编辑共用临时 IPv4 回环服务。向导的写入权限限于本次核对范围和本次批次撤销，独立 HTML 不连接该服务。一次性网址片段 60 秒内限一个标签兑换，页面立即清除片段，启动链路、浏览器历史或扩展仍可能看到它。请勿转发网址。授权和草稿仅存于页面内存，刷新后须重新进入。空闲 10 分钟到期，主动续期总计最长 60 分钟。可在页面关闭本标签编辑，或在托盘「结束全部编辑」。直接关浏览器可能延迟到超时回收。离线 HTML 始终只读。
 
 直接打开 `%LOCALAPPDATA%\SteamPlaytimeAtlas\Dashboard.html` 可查看概览、活动日历、场次与只读修订史，并调整外观。无来源也可生成标为来源不可用的快照。请查看页尾截止时间和覆盖说明。仅重建缺少本轮存活证据时显示待核对，缺少连续当地日期依据的时长单列未分配。报告发布失败时旧页可能滞后，解除占用后用 `--report` 重建。浏览器启动失败可手动打开文件。
 
-M10 使用 [本机候选检查](scripts/m10-release.cjs) 和[构建手册](docs/design/M10/RELEASE.md)。离线壁纸和材质按浏览器与报告位置保存，完整编辑单独保存在本机库。设置里可仅本页试用、清除图片或切换语言。旧 HTML 副本不会自动获得这些更改。
+M11 使用[本机候选检查](scripts/m11-release.cjs)和[构建手册](docs/design/M11/RELEASE.md)。离线壁纸和材质按浏览器与报告位置保存，完整编辑单独保存在本机库。设置里可仅本页试用、清除图片或切换语言。旧 HTML 副本不会自动获得这些更改。
 
 M8 使用 `scripts/verify-m8.ps1 -Mode Quick` 或 `-Mode Candidate`。实机桌面步骤只在专用断网客体启用，见[验收手册](docs/design/M8/VALIDATION.md)。
 

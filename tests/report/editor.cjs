@@ -190,7 +190,7 @@ async function limits(url){
 }
 async function flows(b,url,copy){
     const ctx=await b.newContext({locale:'zh-CN',serviceWorkers:'block',reducedMotion:'reduce',viewport:{width:760,height:840}});
-    const failures=[],allowed=['/','/editor.js','/style.css','/exchange','/snapshot','/preview','/commit','/result','/rebuild','/close','/wallpaper'];
+    const failures=[],allowed=['/','/editor.js','/style.css','/exchange','/snapshot','/preview','/commit','/result','/rebuild','/close','/wallpaper','/preferences','/activity','/cancel'];
     let drop=false,rebuilds=0,lookups=0,lag=false,release,paused;
     await ctx.route('**/*',async route=>{
         const u=new URL(route.request().url());
@@ -215,6 +215,7 @@ async function flows(b,url,copy){
     const field=(p,name)=>p.getByLabel(name,{exact:true});
     const fill=async(p,name,value)=>{
         await mark('field'+['结束日期','结束时间','结束偏移','修改原因','截止日期','开始日期','开始时间','游戏别名'].indexOf(name));
+        if(name==='修改原因'&&!await field(p,name).isVisible())await p.locator('.edit-advanced summary').click();
         return field(name==='截止日期'?p:p.locator('dialog'),name==='截止日期'?'结束日期':name).fill(name.endsWith('时间')?value.replace(/^(\d\d:\d\d):00$/,'$1'):value);
     };
     const visible=(p,text)=>p.getByText(text,{exact:true}).first().waitFor();
@@ -222,20 +223,28 @@ async function flows(b,url,copy){
     const page=async link=>{
         const p=await ctx.newPage();p.setDefaultTimeout(3500);
         p.on('pageerror',e=>failures.push('error'+(String(e.stack).match(/editor\.js:(\d+)/)?.[1]??0)));
-        await p.goto(link);await p.locator('.edit-bar').waitFor();
+        await p.goto(link);await p.locator('.edit-bar[data-mode=explicit]').waitFor();
         assert.equal(p.url(),origin+'/');
+        assert.equal(await p.locator('.expiry').isVisible(),false);
+        assert.equal(await p.locator('.renew-session').isVisible(),false);
+        assert.doesNotMatch(await p.locator('footer').innerText(),/--dashboard| · v\d|未加密/);
         await click(p,'场次记录');return p;
     };
     const review=async p=>{
-        await click(p,'预览影响');await p.locator('.edit-preview').waitFor();
+        await p.locator('dialog .save-edit:enabled').waitFor();
+        await p.locator('dialog .edit-preview').waitFor();
     };
     const confirm=async(p,locked=false)=>{
         await click(p,'确认保存');
         await p.locator('dialog').waitFor({state:'detached'});
-        await p.locator('.edit-note').filter({hasText:locked?'离线报告尚未更新':'记录已保存'}).waitFor();
+        await p.locator('.edit-note').filter({hasText:locked?'离线报告尚未更新':/已保存/}).waitFor();
         await p.locator('.edit-bar').evaluate(e=>e.scrollIntoView());
     };
-    const apply=async(p,name)=>{await click(p,name);await review(p);await confirm(p);};
+    const apply=async(p,name)=>{
+        if(/游戏|别名/.test(name))await p.locator('.game-actions summary').click();
+        else if(/撤销|排除场次|恢复场次/.test(name))await p.getByText('更多操作',{exact:true}).click();
+        await click(p,name);await review(p);await confirm(p);
+    };
     const reason='XXGame <script>throw 0</script> "修正"\n第二行';
     const alias='XXGame <img src=x> "别名"\n文本';
     await mark('load');
@@ -244,34 +253,43 @@ async function flows(b,url,copy){
     await field(p,'列表状态').selectOption('pending');
     await row(p).click();
     const first=async()=>{
-        await btn(p,'修改场次').press('Enter');
-        await fill(p,'结束日期','2032-03-26');await fill(p,'结束时间','23:00:00');await fill(p,'结束偏移','600');
+        await btn(p,'补填结束时间').press('Enter');
+        assert.equal(await p.locator('.session .inline-editor .edit-point:visible').count(),1);
+        assert.equal(await field(p,'结束日期').inputValue(),'2032-03-26');
+        assert(await btn(p,'确认保存').isDisabled());
+        await fill(p,'结束时间','23:00:00');
         await fill(p,'修改原因',reason);
         await review(p);
+        await p.locator('.edit-detail summary').click();
         const text=await p.locator('.edit-preview').innerText();
-        for(const n of ['未知 → 27900 秒','+27900 秒','+15300 秒','-1 场','2700 秒'])assert(text.includes(n));
+        for(const n of ['未知 → 7 小时 45 分','+7 小时 45 分','+4 小时 15 分','-1 场','45 分'])assert(text.includes(n));
     };
     await mark('cancel');await first();
     await fill(p,'修改原因','XXGame');assert(await btn(p,'确认保存').isDisabled());
     const waiting=new Promise(resolve=>{paused=resolve;});
-    lag=true;await click(p,'预览影响');
+    lag=true;
     await waiting;
     const reasonBox=field(p,'修改原因');
     await reasonBox.focus();
     await reasonBox.dispatchEvent('compositionstart');
     await p.keyboard.insertText('中文');
-    await reasonBox.dispatchEvent('compositionend');release();
-    await p.waitForFunction(()=>![...document.querySelectorAll('button')].find(x=>x.textContent==='预览影响').disabled);
+    await reasonBox.dispatchEvent('compositionend');
     assert(await btn(p,'确认保存').isDisabled());assert.equal(await p.locator('.edit-preview').count(),0);
+    await review(p);const newest=await p.locator('.edit-preview').innerText();
+    const older=p.waitForResponse(r=>r.url()===origin+'/preview');
+    release();await older;
+    assert.equal(await p.locator('.edit-preview').innerText(),newest);
+    assert(await btn(p,'确认保存').isEnabled());
     await p.keyboard.press('Escape');await p.locator('dialog').waitFor({state:'detached'});await ask('cancelled');
     await mark('save');await first();
     await confirm(p);await ask('v1');
     await click(p,'定位此场次');
-    await mark('lost');await click(p,'修改场次');await fill(p,'结束时间','23:30:00');
+    await mark('lost');await click(p,'修改时间');await fill(p,'结束时间','23:30:00');
     await review(p);drop=true;
     await click(p,'确认保存');await click(p,'查询保存结果');
     await p.locator('dialog').waitFor({state:'detached'});await ask('v2');
     await mark('undo');await apply(p,'撤销上次修改');await ask('undo');
+    await p.getByText('高级 · 时间与依据',{exact:true}).click();
     await p.getByText('查看历史修改',{exact:true}).click();
     const history=await p.locator('.revision').allTextContents();
     assert.equal(history.length,4);assert(history[1].includes(reason));
@@ -279,26 +297,27 @@ async function flows(b,url,copy){
     await mark('two');
     const q=await page(await ask('open'));
     await click(q,'XXGame B');
-    await q.getByText('日期与短场次',{exact:true}).click();
+    await field(q,'日期').selectOption('custom');
     await fill(q,'截止日期','2032-03-26');
     await row(q).click();
-    await click(p,'修改场次');await fill(p,'结束时间','23:00:01');await review(p);
+    await click(p,'修改时间');await fill(p,'结束时间','23:00:01');await review(p);
     assert((await p.locator('.edit-preview').innerText()).includes('+1 秒'));
-    await click(q,'修改场次');await fill(q,'结束时间','23:05:00');await review(q);
+    await click(q,'修改时间');await fill(q,'结束时间','23:05:00');await review(q);
     await mark('race');await confirm(p);await ask('race');
     await click(q,'确认保存');await btn(q,'重新读取').waitFor();
     assert.match(await field(q,'结束时间').inputValue(),/^23:05(:00)?$/);await ask('stale');
-    await click(q,'重新读取');await btn(q,'预览影响').waitFor();
+    await click(q,'重新读取');await btn(q,'重新读取').waitFor({state:'hidden'});
     assert(await btn(q,'确认保存').isDisabled());
     await mark('move');
     for(const label of ['开始','结束'])await fill(q,label+'日期','2032-03-27');
     await fill(q,'开始时间','01:00:00');await fill(q,'结束时间','02:00:00');
     await review(q);await confirm(q);
     assert.equal(await q.locator('.expanded').count(),0);
-    await click(q,'定位此场次');assert((await q.locator('.session-toggle[aria-expanded=true]').innerText()).includes('2032-03-27'));
+    await click(q,'定位此场次');assert((await q.locator('.expanded').innerText()).includes('2032-03-27'));
     await mark('policy');
+    await q.locator('.game-actions summary').click();
     await click(q,'修改别名');await fill(q,'游戏别名',alias);await review(q);await confirm(q);
-    assert((await q.locator('.profile').textContent()).includes(alias));
+    assert((await q.locator('.record-scope').textContent()).includes(alias));
     assert.equal(await q.locator('img[src=x]').count(),0);
     for(const name of ['清除别名','排除游戏','恢复游戏','排除场次','恢复场次'])await apply(q,name);
     await mark('suggest');
@@ -307,7 +326,7 @@ async function flows(b,url,copy){
     }
     await mark('lock');await ask('lock');
     await q.setViewportSize({width:360,height:760});
-    await click(q,'修改场次');await fill(q,'结束时间','02:30:00');await review(q);
+    await click(q,'修改时间');await fill(q,'结束时间','02:30:00');await review(q);
     assert(await q.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     await confirm(q,true);
     await ask('unlock');await click(q,'仅重建离线报告');
@@ -337,16 +356,28 @@ async function flows(b,url,copy){
     await click(q,'活动日历');await click(q,'概览');await click(q,'设置');
 
     await mark('expire');
-    await p.reload();await visible(p,'本机编辑已失效，请从托盘或 --dashboard 重新打开并核对历史。');
+    const ended='本次浏览已结束。请重新打开 PlaytimeAtlas.exe。';
+    await p.reload();await visible(p,ended);
     assert(!(await p.locator('body').innerText()).includes('XXGame'));
     const expired=await page(await ask('open'));
+    await expired.locator('.session-toggle[data-row="327"]').click();await click(expired,'修改时间');
+    await fill(expired,'修改原因','XXGame unsaved');
     await ask('advance 550000');
-    await click(q,'续期');
-    await q.waitForFunction(()=>![...document.querySelectorAll('button')].find(x=>x.textContent==='续期').disabled);
+    await expired.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await expired.locator('dialog .expiry').filter({hasText:'即将结束本次浏览'}).waitFor();
+    assert.equal(await expired.locator('dialog .renew-session').isEnabled(),true);
+    assert.equal(await expired.getByLabel('修改原因').inputValue(),'XXGame unsaved');
+    await click(q,'刷新记录');
+    await q.locator('.expiry').filter({hasText:'即将结束本次浏览'}).waitFor();
+    await click(q,'继续使用');
+    await q.locator('.expiry').waitFor({state:'hidden'});
+    assert.equal(await q.locator('.renew-session').isVisible(),false);
     await ask('advance 50000');
-    await click(expired,'刷新记录');
-    await visible(expired,'本机编辑已失效，请从托盘或 --dashboard 重新打开并核对历史。');
-    await click(q,'关闭本页编辑');await visible(q,'本页编辑已结束，可以关闭此标签。');
+    await expired.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await visible(expired,ended);
+    assert.equal(await expired.locator('form,dialog,textarea,input,button').count(),0);
+    assert.doesNotMatch(await expired.locator('body').innerText(),/XXGame/);
+    await click(q,'结束本次浏览');await visible(q,'本次浏览已结束，可以关闭此页。');
     await ctx.close();
     if(failures.length)await mark(failures.join('-'));
     assert.equal(failures.length,0);

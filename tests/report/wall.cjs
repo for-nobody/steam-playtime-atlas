@@ -26,7 +26,11 @@ module.exports=async function wall(cfg,ask){
         await dev.detach();
     };
     const nav=i=>p.locator('nav .nav-item').nth(i).click();
-    const settings=async()=>{await nav(3);assert.equal(await p.locator('.hero').count(),0);assert.equal(await p.locator('.swatch').count(),4);};
+    const settings=async()=>{
+        await nav(3);assert.equal(await p.locator('.hero').count(),0);assert.equal(await p.locator('.swatch').count(),4);
+        assert.equal(await p.locator('.settings-group').count(),6);
+        if(!await p.locator('.trial').isVisible())await p.locator('.image-options summary').click();
+    };
     const ready=async()=>p.waitForSelector('html:not(.restoring) nav');
     const open=async(url=file)=>{
         p=await ctx.newPage();p.setDefaultTimeout(30000);
@@ -111,6 +115,7 @@ module.exports=async function wall(cfg,ask){
         }
         await p.evaluate(()=>{IDBObjectStore.prototype.put=()=>{throw new DOMException('full','QuotaExceededError');};});
         await upload(b);await status('wall.failed');
+        assert.equal(await p.locator('#wall canvas').evaluate(c=>c.width),111);
         await p.reload();await check(111,17,64);
         for(let i=0;i<4;i++){await upload(a);await upload(b);}
         await check(133,17,64);await status('wall.saved');

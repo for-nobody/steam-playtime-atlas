@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::render::{SCRIPT, STYLE};
 use std::{
     io::{Read, Write},
     net::{Shutdown, TcpStream},
@@ -161,34 +162,16 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
             return Err(INVALID);
         }
         let (mime, data) = match path {
-            "/" => ("text/html", SHELL),
+            "/" => ("text/html", SHELL.to_string()),
             "/style.css" => (
                 "text/css",
-                concat!(
-                    include_str!("../style.css"),
-                    "\n",
-                    include_str!("editor.css")
-                ),
+                format!("{STYLE}\n{}", include_str!("editor.css")),
             ),
             "/editor.js" => (
                 "text/javascript",
-                concat!(
-                    "(()=>{ 'use strict';\n",
-                    "const Messages=",
-                    include_str!("../../messages.json"),
-                    ";\n",
-                    include_str!("../i18n.js"),
-                    "\n",
-                    include_str!("../analytics.js"),
-                    "\n",
-                    include_str!("../review.js"),
-                    "\n",
-                    include_str!("../background.js"),
-                    "\n",
-                    include_str!("../app.js"),
-                    "\n",
-                    include_str!("editor.js"),
-                    "\n})();"
+                format!(
+                    "(()=>{{ 'use strict';\n{SCRIPT}\n{}\n}})();",
+                    include_str!("editor.js")
                 ),
             ),
             _ => return Err(INVALID),
@@ -196,7 +179,7 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
         return Ok(Response {
             status: 200,
             mime,
-            data: data.to_string(),
+            data,
         });
     }
     if req.method != Some("POST") {
@@ -229,6 +212,10 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
     }
     let auth = header("Authorization")?;
     let proof = header("X-Atlas-CSRF")?;
+    let action = header("X-Atlas-Action")?;
+    if action.is_some() && !matches!(path, "/preview" | "/review" | "/commit" | "/cancel") {
+        return Err(DENIED);
+    }
     if path == "/exchange" {
         if auth.is_some() || proof.is_some() {
             return Err(INVALID);
@@ -254,15 +241,19 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
         return Ok(Response::json(200, json!({"closed":true})));
     }
     let command = api::decode(path, &body)?;
-    let ending = matches!(command, api::Command::Guide(_));
-    // A visibility check neither enters the writer nor renews the session.
-    if matches!(command, api::Command::Check) {
-        let g = shared.access();
-        let grant = g.tabs.get(key).ok_or(LOCKED)?;
-        return Ok(Response::json(
-            200,
-            json!({"remaining":grant.expires.saturating_sub(shared.now())}),
-        ));
+    let ending = matches!(command, api::Command::Guide(_) | api::Command::Resume);
+    // Visibility probes do not reset the clock. Explicit interaction can
+    // renew idle time without reading any database or disturbing a draft.
+    if matches!(command, api::Command::Check | api::Command::Activity) {
+        let mut g = shared.access();
+        let grant = g.tabs.get_mut(key).ok_or(LOCKED)?;
+        let now = shared.now();
+        if matches!(command, api::Command::Activity) {
+            grant.touch(now)?;
+        }
+        let mut response = json!({});
+        grant.stamp(&mut response, now);
+        return Ok(Response::json(200, response));
     }
     let (reply, rx) = mpsc::sync_channel(1);
     shared
@@ -270,6 +261,7 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
         .try_send(Job {
             key: key.into(),
             csrf: csrf.into(),
+            action: action.map(str::to_owned),
             command,
             reply,
         })
@@ -287,15 +279,15 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
             Err(_) => return Err(Fault(503, "CHECK_RESULT")),
         }
     };
-    // A successful guide exit has already revoked this tab. Its acknowledgment
-    // contains no private data. All other replies still require a live grant.
-    if ending
-        && result
-            .as_ref()
-            .is_ok_and(|v| v.get("closed") == Some(&Value::Bool(true)))
-    {
-        return Ok(Response::json(200, json!({"closed":true})));
+    // A guide exit invalidates the original grant. Check the replacement
+    // before handing it to this same request, including on concurrent stop.
+    if ending && let Ok(value) = &result {
+        shared.authorize(
+            value["token"].as_str().ok_or(LOCKED)?,
+            value["csrf"].as_str().ok_or(LOCKED)?,
+        )?;
+    } else {
+        shared.authorize(key, csrf)?;
     }
-    shared.authorize(key, csrf)?;
     result.map(|v| Response::json(200, v))
 }

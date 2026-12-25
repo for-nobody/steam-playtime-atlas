@@ -1,6 +1,8 @@
 use super::instance::Owner;
 use super::scheduler::request_id;
-use super::{Action, Backend, Control, Coverage, Issue, Phase, Snapshot, Wake, Worker};
+use super::{
+    Action, Backend, Control, Coverage, Destination, Issue, Phase, Snapshot, Wake, Worker,
+};
 use crate::collection::local_path::LocalDirectory;
 use crate::lifecycle::data_directory;
 use crate::storage::schema::locale::{preference, text, windows};
@@ -24,7 +26,7 @@ const SYNC: usize = 1;
 const PAUSE: usize = 2;
 const RESUME: usize = 3;
 const FOLDER: usize = 4;
-const PREFER_TRAY: usize = 5;
+const LAUNCH_MODE: usize = 30;
 const AUTOSTART: usize = 6;
 const ABOUT: usize = 7;
 const EXIT: usize = 8;
@@ -34,7 +36,8 @@ const REBUILD: usize = 11;
 const PENDING: usize = 12;
 const REVIEW: usize = 15;
 const LANGUAGE: usize = 20;
-const EDIT: usize = 13;
+const MANAGE: usize = 13;
+const DIAGNOSTICS: usize = 16;
 const CLOSE_EDITORS: usize = 14;
 const SEPARATOR: u32 = 0x800;
 const GRAYED: u32 = 0x1;
@@ -332,22 +335,9 @@ impl Ui {
         let menu = Menu::new()?;
         menu.item(GRAYED, 0, status_in(snapshot, self.language.get()))?;
         if let Some(commit) = snapshot.last_complete
-            && let Ok(clock) = civil_clock(commit.utc_micros)
+            && let Some(time) = local_time(commit.utc_micros)
         {
-            let t = clock.time;
-            menu.item(
-                GRAYED,
-                0,
-                &format!(
-                    "{}  {:04}-{:02}-{:02} {:02}:{:02} UTC",
-                    msg("tray.last"),
-                    t.year,
-                    t.month,
-                    t.day,
-                    t.hour,
-                    t.minute
-                ),
-            )?;
+            menu.item(GRAYED, 0, &format!("{}  {time}", msg("tray.last")))?;
         }
         let counts = snapshot.pending.map_or_else(
             || msg("tray.unknown").into(),
@@ -366,7 +356,6 @@ impl Ui {
                     })
             },
         );
-        menu.item(GRAYED, 0, &counts)?;
         if let Some(error) = snapshot.report_error {
             menu.item(
                 GRAYED,
@@ -384,13 +373,9 @@ impl Ui {
         } else {
             GRAYED
         };
-        menu.item(available, VIEW, msg("tray.view"))?;
-        menu.item(available, PENDING, msg("tray.pending"))?;
-        menu.item(available, REBUILD, msg("tray.rebuild"))?;
-        menu.item(available, REVIEW, msg("tray.review"))?;
-        menu.item(available, EDIT, msg("tray.edit"))?;
-        menu.item(0, CLOSE_EDITORS, msg("tray.close"))?;
         menu.item(SEPARATOR, 0, "")?;
+        menu.item(available, VIEW, msg("chooser.title"))?;
+        menu.item(available, MANAGE, msg("tray.manage"))?;
         menu.item(
             if snapshot.phase == Phase::Ready {
                 0
@@ -412,7 +397,6 @@ impl Ui {
                 msg("tray.pause"),
             )?,
         }
-        menu.item(0, FOLDER, msg("tray.folder"))?;
         let settings = Menu::new()?;
         let prefs = snapshot.settings.unwrap_or_default();
         let item = |on| {
@@ -424,7 +408,20 @@ impl Ui {
                 0
             }
         };
-        settings.item(item(prefs.prefer_tray), PREFER_TRAY, msg("tray.resident"))?;
+        let startup = Menu::new()?;
+        let mode = if prefs.ask {
+            2
+        } else {
+            usize::from(prefs.prefer_tray)
+        };
+        for (i, key) in [
+            (0, "settings.open"),
+            (2, "settings.ask"),
+            (1, "settings.tray"),
+        ] {
+            startup.item(item(mode == i), LAUNCH_MODE + i, msg(key))?;
+        }
+        settings.submenu(startup, msg("settings.startup"))?;
         settings.item(item(prefs.launch_at_login), AUTOSTART, msg("tray.login"))?;
         if prefs.launch_at_login && !prefs.registration_matches {
             settings.item(0, REPAIR_AUTOSTART, msg("tray.repair"))?;
@@ -455,7 +452,19 @@ impl Ui {
         }
         settings.submenu(languages, msg("settings.language"))?;
         menu.submenu(settings, msg("tray.settings"))?;
-        menu.item(0, ABOUT, msg("tray.about"))?;
+        let more = Menu::new()?;
+        more.item(available, PENDING, msg("tray.pending"))?;
+        more.item(available, REVIEW, msg("settings.import"))?;
+        more.item(SEPARATOR, 0, "")?;
+        more.item(0, FOLDER, msg("tray.folder"))?;
+        more.item(available, REBUILD, msg("tray.rebuild"))?;
+        more.item(available, DIAGNOSTICS, msg("settings.diagnostics"))?;
+        more.item(GRAYED, 0, &counts)?;
+        more.item(0, ABOUT, msg("tray.about"))?;
+        menu.submenu(more, msg("tray.more"))?;
+        if self.control.state().revoke_editor.is_some() {
+            menu.item(0, CLOSE_EDITORS, msg("tray.close"))?;
+        }
         menu.item(SEPARATOR, 0, "")?;
         menu.item(0, EXIT, msg("tray.exit"))?;
         Ok(menu)
@@ -475,17 +484,21 @@ impl Ui {
             }
             (Phase::Ready, SYNC) => Action::Refresh,
             (Phase::Ready | Phase::Paused, REVIEW) => Action::ReviewHistory,
-            (Phase::Ready | Phase::Paused, VIEW | PENDING) => Action::View(command == PENDING),
+            (Phase::Ready | Phase::Paused, VIEW) => Action::Browse(Destination::Overview),
+            (Phase::Ready | Phase::Paused, MANAGE) => Action::Browse(Destination::Records),
+            (Phase::Ready | Phase::Paused, PENDING) => Action::Browse(Destination::Pending),
+            (Phase::Ready | Phase::Paused, DIAGNOSTICS) => Action::Browse(Destination::Diagnostics),
             (Phase::Ready | Phase::Paused, REBUILD) => Action::Rebuild,
-            (Phase::Ready | Phase::Paused, EDIT) => Action::OpenEditor,
             (_, CLOSE_EDITORS) => {
                 self.control.end_editing();
                 return;
             }
             (Phase::Ready, PAUSE) => Action::Pause,
             (Phase::Paused, RESUME) => Action::Resume,
-            (_, PREFER_TRAY) if snapshot.settings.is_some() => {
-                Action::PreferTray(!snapshot.settings.unwrap_or_default().prefer_tray)
+            (Phase::Ready | Phase::Paused, id)
+                if snapshot.settings.is_some() && (LAUNCH_MODE..=LAUNCH_MODE + 2).contains(&id) =>
+            {
+                Action::LaunchMode((id - LAUNCH_MODE) as u8)
             }
             (_, AUTOSTART) if snapshot.settings.is_some() => {
                 Action::LaunchAtLogin(!snapshot.settings.unwrap_or_default().launch_at_login)
@@ -519,26 +532,97 @@ impl Ui {
     }
 
     fn open_folder(&self) {
-        if let Ok(_verified) = LocalDirectory::pin(&self.folder) {
-            let path: Vec<u16> = self.folder.as_os_str().encode_wide().chain([0]).collect();
-            unsafe {
-                ShellExecuteW(
-                    self.window,
-                    wide("open").as_ptr(),
-                    path.as_ptr(),
-                    null(),
-                    null(),
-                    1,
-                )
-            };
-        }
+        open_folder(&self.folder);
+    }
+}
+
+fn local_time(utc: i64) -> Option<String> {
+    use crate::timing::clock::{
+        RuleProvider,
+        windows::{WindowsRules, current_zone},
+    };
+    let zone = current_zone().ok()?;
+    let year = civil_clock(utc).ok()?.time.year;
+    let rules = WindowsRules {
+        disable_daylight: zone.disable_daylight,
+    }
+    .rules(&zone.name, year)
+    .ok()?;
+    let offset = rules.period(utc)?.0.minutes;
+    let t = civil_clock(utc.checked_add(i64::from(offset) * 60_000_000)?)
+        .ok()?
+        .time;
+    Some(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute
+    ))
+}
+
+pub(crate) fn open_folder(folder: &Path) -> bool {
+    #[cfg(not(test))]
+    if crate::lifecycle::isolated::requested() {
+        return false;
+    }
+    let Ok(_verified) = LocalDirectory::pin(folder) else {
+        return false;
+    };
+    let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            path.as_ptr(),
+            null(),
+            null(),
+            1,
+        ) as isize
+            > 32
     }
 }
 
 pub(crate) fn open_report(parent: &Path, pending: bool) -> Result<(), Issue> {
     crate::report::publish::open_with(parent, pending, open_uri)
 }
+pub(crate) fn foreground_error(issue: Issue) {
+    let key = match issue {
+        Issue::Browser => "tray.browser",
+        Issue::Busy => "ui.WriterBusyTryAgainLater",
+        Issue::Publication => "tray.failed",
+        Issue::ReportData => "tray.data",
+        Issue::Key => "tray.key",
+        Issue::RecoveryRequired => "tray.recovery",
+        Issue::DiskFull => "tray.space",
+        _ => "cli.error",
+    };
+    foreground_message(key);
+}
+pub(crate) fn foreground_message(key: &str) {
+    use std::os::windows::io::AsRawHandle;
+    // A double-click on the Windows subsystem build has no stderr. Keep a
+    // console, redirected process or test on its normal diagnostic channel.
+    let handle = io::stderr().as_raw_handle();
+    if cfg!(test) || (!handle.is_null() && handle as isize != -1) {
+        return;
+    }
+    let language = std::env::var_os("LOCALAPPDATA")
+        .filter(|root| !root.is_empty())
+        .map_or(0, |root| preference(Path::new(&root)));
+    let message = wide(text(windows(language), key));
+    // SAFETY: both owned UTF-16 buffers remain live for the modal call.
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            message.as_ptr(),
+            wide("Playtime Atlas").as_ptr(),
+            0x30,
+        );
+    }
+}
 pub(super) fn open_uri(uri: &str) -> bool {
+    #[cfg(not(test))]
+    if crate::lifecycle::isolated::requested() {
+        return crate::lifecycle::isolated::deliver(uri);
+    }
     // SAFETY: constant verb and a publisher or listener generated URI, no shell arguments.
     unsafe {
         ShellExecuteW(
@@ -673,10 +757,10 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 #[cfg(test)]
-pub(crate) fn verify_menu(control: Control, count: usize) -> Result<(u32, u32), Issue> {
-    static EXCLUSIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = EXCLUSIVE.lock().unwrap();
-    let ui = Ui {
+static EXCLUSIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(test)]
+fn model(control: Control) -> Ui {
+    Ui {
         window: null_mut(),
         icon: null_mut(),
         control,
@@ -687,7 +771,12 @@ pub(crate) fn verify_menu(control: Control, count: usize) -> Result<(u32, u32), 
         menu_open: Cell::new(false),
         icon_attempts: Cell::new(0),
         failed: Cell::new(false),
-    };
+    }
+}
+#[cfg(test)]
+pub(crate) fn verify_menu(control: Control, count: usize) -> Result<(u32, u32), Issue> {
+    let _guard = EXCLUSIVE.lock().unwrap();
+    let ui = model(control);
     let process = unsafe { GetCurrentProcess() };
     drop(ui.build_menu()?);
     let before = unsafe { GetGuiResources(process, 1) };
@@ -708,10 +797,102 @@ unsafe extern "system" {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetGuiResources(process: Handle, flags: u32) -> u32;
+    fn GetMenuItemID(menu: Handle, position: i32) -> u32;
+    fn GetMenuItemCount(menu: Handle) -> i32;
+    fn GetMenuState(menu: Handle, id: u32, flags: u32) -> u32;
+    fn GetSubMenu(menu: Handle, position: i32) -> Handle;
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn m11g_unshown_menu_order_and_dispatch() {
+        use crate::resident::{Commit, Settings};
+        let _guard = EXCLUSIVE.lock().unwrap();
+        for mode in [0, 1, 2] {
+            let paused = mode == 2;
+            let control = Control::new(|| {});
+            control.update(|state| {
+                state.snapshot.phase = if paused { Phase::Paused } else { Phase::Ready };
+                state.snapshot.settings = Some(Settings {
+                    ask: mode == 2,
+                    prefer_tray: mode == 1,
+                    ..Default::default()
+                });
+                state.snapshot.last_complete = Some(Commit {
+                    utc_micros: 1_718_024_400_000_000,
+                    version: 1,
+                });
+                if paused {
+                    state.revoke_editor = Some(Box::new(|| {}));
+                }
+            });
+            let ui = model(control.clone());
+            let menu = ui.build_menu().unwrap();
+            let ids = |h: Handle| {
+                assert!(!h.is_null());
+                (0..unsafe { GetMenuItemCount(h) })
+                    .map(|i| unsafe { GetMenuItemID(h, i) as usize })
+                    .collect::<Vec<_>>()
+            };
+            let mut expected = vec![
+                0,
+                0,
+                0,
+                VIEW,
+                MANAGE,
+                SYNC,
+                if paused { RESUME } else { PAUSE },
+                u32::MAX as usize,
+                u32::MAX as usize,
+            ];
+            if paused {
+                expected.push(CLOSE_EDITORS);
+            }
+            expected.extend([0, EXIT]);
+            assert_eq!(ids(menu.0), expected);
+            let settings = unsafe { GetSubMenu(menu.0, 7) };
+            let startup = unsafe { GetSubMenu(settings, 0) };
+            assert_eq!(
+                ids(startup),
+                [LAUNCH_MODE, LAUNCH_MODE + 2, LAUNCH_MODE + 1]
+            );
+            assert_eq!(
+                ids(unsafe { GetSubMenu(menu.0, 8) }),
+                [PENDING, REVIEW, 0, FOLDER, REBUILD, DIAGNOSTICS, 0, ABOUT]
+            );
+            for n in 0..3 {
+                let flags = unsafe { GetMenuState(startup, (LAUNCH_MODE + n) as u32, 0) };
+                assert_eq!(flags & CHECKED != 0, n == mode);
+            }
+            assert_eq!(
+                unsafe { GetMenuState(menu.0, SYNC as u32, 0) } & GRAYED != 0,
+                paused
+            );
+            for (key, action) in [
+                (VIEW, Action::Browse(Destination::Overview)),
+                (MANAGE, Action::Browse(Destination::Records)),
+                (PENDING, Action::Browse(Destination::Pending)),
+                (DIAGNOSTICS, Action::Browse(Destination::Diagnostics)),
+                (REVIEW, Action::ReviewHistory),
+                (REBUILD, Action::Rebuild),
+                (LAUNCH_MODE + mode, Action::LaunchMode(mode as u8)),
+                (LANGUAGE + 4, Action::Language(4)),
+            ] {
+                ui.command(key);
+                assert_eq!(control.state().commands.pop_front().unwrap().action, action);
+            }
+            if paused {
+                ui.command(SYNC);
+                assert!(control.state().commands.is_empty());
+                ui.command(CLOSE_EDITORS);
+                assert!(control.state().revoke_editor.is_none());
+            }
+        }
+        assert_eq!(local_time(1_718_024_400_000_000).unwrap().len(), 16);
+        println!("M11G unshown native menus=3 checked=3 actions=24 paused_sync=0");
+    }
     #[test]
     fn builds_an_unshown_menu_for_a_starting_worker() {
         let (before, after) = super::verify_menu(super::Control::new(|| {}), 1).unwrap();

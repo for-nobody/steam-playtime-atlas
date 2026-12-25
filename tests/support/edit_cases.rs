@@ -69,52 +69,7 @@ fn preview(w: &mut Store, intent: Intent) -> Preview {
 }
 fn v01() -> io::Result<(Fixture, Store)> {
     let (fixture, mut w) = store()?;
-    let data = report_fixture::baseline();
-    for (i, game) in data.games.iter().enumerate().skip(1) {
-        w.insert_game(&Game {
-            app: app(i),
-            known_name: Some((game.name.clone(), NameOrigin::Manifest)),
-            alias: None,
-        })
-        .unwrap();
-    }
-    let rows: Vec<_> = data
-        .sessions
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| {
-            let mut row = sample(i as u16 + 1, None);
-            row.app = app(s.game);
-            row.values = s.versions.first()?.values.clone();
-            Some(row)
-        })
-        .collect();
-    assert_eq!(w.test_report_batch(&rows).unwrap(), 328);
-    for (i, s) in data.sessions.into_iter().enumerate() {
-        let n = i as u16 + 1;
-        if let Some(values) = s.open {
-            let mut row = writer::open(id(n));
-            row.app = app(s.game);
-            row.start = values.start;
-            row.last_reliable = None;
-            w.test_runtime_write()
-                .unwrap()
-                .stage_open(&row)
-                .unwrap()
-                .commit()
-                .unwrap();
-        }
-        for (j, v) in s.versions.into_iter().enumerate().skip(1) {
-            w.append_revision(RevisionEdit {
-                request: [j as u8; 16],
-                session: id(n),
-                expected_revision: j as i64 - 1,
-                change: RevisionChange::Replace(&v.values),
-                reason: v.reason.as_deref(),
-            })
-            .unwrap();
-        }
-    }
+    report_fixture::v01::seed(&mut w);
     assert_eq!(read(&mut w).report.sessions.len(), 329);
     Ok((fixture, w))
 }

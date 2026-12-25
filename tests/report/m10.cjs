@@ -66,7 +66,12 @@ async function scale(url){
 }
 async function matrix(p,file){
     const click=s=>p.locator(s).first().click();
-    const records=async()=>{await p.locator('nav button').nth(2).click();await p.locator('select:has(option[value=estimated])').selectOption('estimated');};
+    const records=async()=>{
+        await p.locator('nav button').nth(2).click();
+        await p.locator('select:has(option[value=estimated])').selectOption('estimated');
+        assert.equal(await p.locator('.review-controls,.pick-session').count(),0);
+        await click('.toggle-batch');
+    };
     await records();
     if(mode==='calendar'){
         const overview=async()=>p.locator('nav button').first().click();
@@ -97,7 +102,7 @@ async function matrix(p,file){
         await click('.pick-filter');await click('.review-preview');
         assert.equal(await p.locator('.review-basis').inputValue(),'2');
         assert.match(await p.locator('.review-basis option:checked').innerText(),/E\. Australia Standard Time/);
-        await click('.preview-review');await save();
+        await save();
         assert.match(await p.locator('.review-result').innerText(),/未分日 0 秒/);
         await click('.review-days');
         assert.equal(await p.locator('.day-tracks .lane:not(.union) .piece').count(),2);
@@ -109,29 +114,35 @@ async function matrix(p,file){
         // Simulate the previous preview's total-only records and open a new editor.
         await records();await click('.pick-filter');await click('.review-preview');
         await p.locator('.review-basis').selectOption('0');
-        await click('.preview-review');await p.locator('.save-review').waitFor();
+        await p.locator('.save-review').waitFor();
         assert.match(await p.locator('.save-review').innerText(),/仅计入总时长/);
         await save();
         const old=exportData().sessions.map(s=>s.versions.at(-1));
         const prior=await offline();
-        assert.match(await prior.locator('.allocation').innerText(),/未分日 2 小时[\s\S]+--dashboard/);
+        await prior.locator('.calendar-coverage summary').click();
+        assert.match(await prior.locator('.allocation').innerText(),/2 小时[\s\S]+PlaytimeAtlas\.exe/);
         assert.equal(await prior.locator('.timeline .piece').count(),0);
-        assert.match(await prior.locator('.hero').innerText(),/累计去重时长[\s\S]+2 小时/);
+        assert.match(await prior.locator('.hero').innerText(),/累计游玩时长[\s\S]+2 小时/);
         await prior.close();
+        // Keep a valid launch while leaving the old page. With no pending
+        // launch the last pagehide correctly stops this temporary listener.
+        const reopened=await ask('open');
         await p.goto('about:blank'); // force a new document, not a fragment navigation
-        await p.goto(await ask('open'));
+        await p.goto(reopened);
         await p.locator('.hero').waitFor();
+        await click('.calendar-coverage summary');
         await click('.fill-calendar');
         await p.locator('.review-line input').first().uncheck();
-        await click('.preview-review');await p.locator('.save-review').waitFor();
+        await p.locator('.save-review').waitFor();
         assert.match(await p.locator('.save-review').innerText(),/1 场/);
         await p.locator('.review-line input').first().check();
         assert.equal(await p.locator('.save-review').isVisible(),false);
-        await click('.preview-review');await save();
+        await save();
         await checkBars(p);
         await undo();
         assert.equal(await p.locator('.timeline .piece').count(),0);
-        await click('.fill-calendar');await click('.preview-review');await save();
+        await click('.calendar-coverage summary');
+        await click('.fill-calendar');await save();
         assert.match(await p.locator('.review-result').innerText(),/全局去重 0 秒/);
         const after=await offline();await checkBars(after);await after.close();
         exportData().sessions.forEach((s,i)=>{
@@ -143,20 +154,23 @@ async function matrix(p,file){
     }
     if(mode==='s3'){
         const n=async count=>assert.match(await p.locator('.selection-count').innerText(),new RegExp(' '+count+'$'));
-        await click('.pick-page');await n(4);
-        await click('.pager button:last-child');await click('.pick-session');await n(5);
-        await p.locator('select:has(option[value=old])').selectOption('old');await n(5);
-        await p.locator('select.language').first().selectOption('3');await n(5);
+        await click('.pick-page');await n(8);
+        await click('.load-records');await p.locator('.pick-session').last().check();await n(9);
+        await p.locator('select:has(option[value=old])').selectOption('old');await n(9);
+        await p.locator('nav .nav-item').nth(3).click();
+        await p.locator('select.language').selectOption('3');
+        await p.locator('.heading .icon').click();await n(0);
         await click('.pick-filter');await n(13);
-        await p.locator('details:has(input[type=date]) summary').first().click();
+        await click('.record-filters summary');
         await p.locator('select:has(option[value="5"]):has(option[value="300"])').selectOption('5');
         await click('.pick-filter');await n(11);
+        await p.locator('select:has(option[value=custom])').selectOption('custom');
         await p.locator('input[type=date]').first().fill('2032-06-11');
         await click('.pick-filter');await n(7);
         await click('.pick-all');await n(13);
         await click('.review-preview');
         assert.match(await p.locator('.review-match').innerText(),/13/);
-        await click('.preview-review');await p.locator('.save-review').waitFor();
+        await p.locator('.save-review').waitFor();
         await click('.review-cancel');
         await p.locator('.archive-item').nth(1).click();
         await p.locator('select:has(option[value=estimated])').selectOption('estimated');
@@ -169,25 +183,35 @@ async function matrix(p,file){
     await click('.review-cancel');
     await p.locator('.session-toggle[data-row="1"]').click();
     await click('.accept-estimate');await p.locator('.save-review').waitFor();
-    assert.match(await p.locator('.review .edit-preview').innerText(),/1800/);
+    assert.match(await p.locator('.review .edit-preview').innerText(),/30 分/);
     await ask('lock');
     await click('.save-review');
     await p.locator('.review-result').waitFor();
     assert.match(await p.locator('.review-result').innerText(),/离线报告/);
     await ask('unlock');
     await p.locator('.review-result button').last().click();
-    await p.locator('.review-result .warn').waitFor({state:'detached'});
+    await p.locator('.review-result .warn').filter({hasText:'离线报告'}).waitFor({state:'detached'});
     await p.locator('.review-result button').nth(2).click();await click('.save-review');
     await p.locator('dialog').waitFor({state:'detached'});
     await click('.pick-filter');await click('.review-preview');
     await p.locator('.review-basis').selectOption('1');
-    await click('.preview-review');await p.locator('.save-review').waitFor();
+    await p.locator('.save-review').waitFor();
     await ask('stale');await click('.save-review');
     await p.waitForFunction(()=>document.querySelector('.review .edit-error')?.textContent.length);
     await click('.preview-review');await p.locator('.save-review').waitFor();
     await click('.save-review');await p.locator('dialog').waitFor({state:'detached'});
+    // Q2 has three new confirmation revisions. Neither these nor their
+    // batch reversals may be presented as a player's manual time edit.
+    const status=p.locator('select:has(option[value=revised])');
+    await status.selectOption('all');
+    assert.equal(await p.locator('.session-toggle').count(),4);
+    assert.doesNotMatch((await p.locator('.session-toggle').allInnerTexts()).join(' '),/已修正|已计入|V\d/);
+    await status.selectOption('revised');
+    assert.equal(await p.locator('.session-toggle').count(),0);
     await p.locator('.review-result button').nth(2).click();await click('.save-review');
     await p.locator('dialog').waitFor({state:'detached'});
+    assert.equal(await status.inputValue(),'revised');
+    assert.equal(await p.locator('.session-toggle').count(),0);
 }
 async function authority(url){
     const full=await exchange(url);
@@ -204,6 +228,8 @@ async function authority(url){
     await api('preview',alias,guide,403);
     await api('language',{locale:4},guide,403);
     await api('wallpaper',{action:'load'},guide,403);
+    for(const body of [{action:'read'},{action:'startup',choice:2},{action:'dismiss'},{action:'login',enabled:true},{action:'folder'}])
+        await api('preferences',body,guide,403);
     await api('review',{action:'undo',group:0},guide,403);
     await api('guide',{state:3},guide,409);
     await api('selection',sel(s.sessions[1]),guide);
@@ -211,14 +237,24 @@ async function authority(url){
     await api('selection',sel(s.sessions[1]),guide);
     const p=await api('review',{action:'confirm'},guide);
     await api('commit',pair(p),full,403);
-    await api('guide',{state:2},guide);
+    const browse=await api('guide',{state:2},guide);
+    assert.equal(browse.mode,'browse');
+    assert(browse.token!==guide.token&&browse.csrf!==guide.csrf);
+    await api('commit',pair(p),browse,403);
     await api('commit',pair(p),guide,401);
+    await api('close',{},browse);
     assert(!(await api('snapshot',{},full)).restricted);
     await api('wallpaper',{action:'append',offset:3,data:'0000'},full,400);
     await api('wallpaper',{action:'append',offset:0,data:'xx'},full,400);
     await api('wallpaper',{action:'append',offset:0,data:'000000010000000100000000'},full);
     await api('wallpaper',{action:'save',blur:12,opacity:72,digest:'bad'},full,400);
     await api('wallpaper',{action:'settings',blur:99,opacity:72,clear:true},full,400);
+    await api('wallpaper',{action:'settings',blur:9,opacity:72,clear:true,
+        appearance:{theme:3,accent:5,shield:0,glow:10,motion:true,parallax:true}},full,400);
+    await api('preferences',{action:'startup',choice:3},full,400);
+    await api('preferences',{action:'folder',path:'sample'},full,400);
+    await api('preferences',{action:'dismiss',scope:'all'},full,400);
+    assert.equal((await api('preferences',{action:'read'},full)).startup,0);
     await api('wallpaper',{action:'load',path:'example'},full,400);
     assert.equal((await api('wallpaper',{action:'load'},full)).data,null);
     const limited=await exchange(await ask('guide'));
@@ -234,9 +270,13 @@ async function languages(cfg){
             const p=await b.newPage({locale:'en-US',offline:!local,reducedMotion:'reduce'});
             p.setDefaultTimeout(7000);
             const nav=i=>p.locator('nav .nav-item').nth(i).click(),click=s=>p.locator(s).first().click();
-            const lang=n=>p.locator('.heading .language').selectOption(String(n));
+            const lang=async n=>{
+                await nav(3);
+                assert.equal(await p.locator('select.language').count(),1);
+                await p.locator('select.language').selectOption(String(n));
+            };
             await p.goto(local?cfg.url:pathToFileURL(cfg.file).href);
-            await p.locator('.heading .language').waitFor();
+            await p.locator('nav .nav-item').first().waitFor();
             const cdp=await p.context().newCDPSession(p);
             if(!local){
                 const old=await p.addStyleTag({content:'nav .nav-item[aria-current=page]::after{top:auto!important;margin:0!important;bottom:0!important}'});
@@ -253,6 +293,7 @@ async function languages(cfg){
                     const zoom=[1,1.25,1.5,2][(i+j)%4];
                     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:830,deviceScaleFactor:zoom,mobile:false});
                     await nav(j);
+                    assert.equal(await p.locator('select.language').count(),j===3?1:0);
                     offsets.push(await marker(p,cdp));
                     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'overflow '+tag+' '+width);
                     const text=await p.locator('body').innerText();
@@ -261,6 +302,7 @@ async function languages(cfg){
                 }
                 assert.equal(await p.locator('.hero').count(),0);
                 assert.equal(await p.locator('h1').innerText(),messages['settings.title'][i]);
+                if(!await p.locator('.trial').isVisible())await p.locator('.image-options summary').click();
                 await p.locator('.trial').check();
                 const png=await p.evaluate(()=>document.querySelector('.swatch canvas').toDataURL().split(',')[1]);
                 await p.locator('input[type=file]').setInputFiles({name:'color.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
@@ -268,14 +310,15 @@ async function languages(cfg){
                 await click('.menu');await p.keyboard.press('Escape');offsets.push(await marker(p,cdp));
                 await click('.menu');await nav(0);
                 if(local){
-                    await click('.start-review');await click('.pick-filter');
+                    await click('.overview-estimates');await click('.pick-filter');
                     await click('.review-preview');
                     const reason='XXGame B {count} <&> 日本語';
                     await p.locator('dialog textarea').fill(reason);
-                    await click('.preview-review');await p.locator('.save-review').waitFor();
+                    await p.locator('.save-review').waitFor();
                     await p.locator('dialog .language').selectOption(String((i+1)%4+1));
                     assert.equal(await p.locator('dialog textarea').inputValue(),reason);
-                    assert.match(await p.locator('dialog .edit-preview').innerText(),/7200/);
+                    const hr=messages['ui.h'][(i+1)%4];
+                    assert((await p.locator('dialog .edit-preview').innerText()).includes('1'+hr+' → 2'+hr+' (+1'+hr+')'));
                     await p.locator('dialog .language').selectOption(String(i+1));
                     const save=async()=>{
                         await click('.save-review');await p.locator('dialog').waitFor({state:'detached'});
@@ -285,6 +328,7 @@ async function languages(cfg){
                         await p.locator('.review-result button').nth(2).click();
                         await save();
                     };
+                    let commits=0,queries=0,lostRefresh=false;
                     if(i===0){
                         let dropped=false;
                         await p.route('**/commit',async route=>{
@@ -295,9 +339,28 @@ async function languages(cfg){
                         await p.getByRole('button',{name:messages['review.check'][i],exact:true}).waitFor();
                         await p.locator('dialog .language').selectOption('2');
                         await p.locator('dialog .language').selectOption('1');
+                    }else if(i===1){
+                        const track=r=>{
+                            if(r.url()===origin+'/commit')commits++;
+                            if(r.url()===origin+'/result')queries++;
+                        };
+                        p.on('request',track);
+                        const loseRefresh=route=>{
+                            if(!commits||route.request().postData()!=='{}')return route.continue();
+                            lostRefresh=true;
+                            return route.abort();
+                        };
+                        await p.route('**/snapshot',loseRefresh);
+                        await click('.save-review');
+                        await p.getByRole('button',{name:messages['review.check'][i],exact:true}).waitFor();
+                        await p.unroute('**/snapshot',loseRefresh);
+                        assert((await p.locator('dialog .edit-error').innerText()).includes(messages['review.saved'][i]));
+                        await save();
+                        p.off('request',track);
+                        assert.deepEqual([lostRefresh,commits,queries],[true,1,0]);
                     }
-                    await save();
-                    assert.match(await p.locator('.review-result').innerText(),/3600/);
+                    if(i!==1)await save();
+                    assert((await p.locator('.review-result').innerText()).includes('+1'+messages['ui.h'][i]));
                     await undo();
                     await click('.session-toggle');await click('.accept-estimate');
                     await save();await undo();await nav(0);
@@ -307,14 +370,17 @@ async function languages(cfg){
             await nav(2);await nav(3);offsets.push(await marker(p,cdp));
             if(local){
                 await lang(3);await nav(2);
+                if(await p.locator('.game-picker').isVisible())await click('.game-picker');
                 await p.locator('.archive-item').nth(1).click();
+                await click('.game-actions summary');
                 await p.getByRole('button',{name:messages['ui.EditAlias'][2],exact:true}).click();
                 const alias='XXGame A & <i>日本語</i>';
                 await p.locator('dialog textarea').fill(alias);
-                await p.getByRole('button',{name:messages['ui.PreviewChanges'][2]}).click();
+                await p.locator('dialog .save-edit:enabled').waitFor();
                 await p.locator('dialog .edit-preview').waitFor();
                 await p.locator('dialog .language').selectOption('4');
                 assert.equal(await p.locator('dialog textarea').inputValue(),alias);
+                await click('.edit-detail summary');
                 assert((await p.locator('dialog .edit-preview').innerText()).includes(alias));
                 await p.keyboard.press('Escape');
                 await p.waitForFunction(()=>!document.querySelector('dialog'));
@@ -333,6 +399,7 @@ async function run(){
     if(mode==='authority')await authority(cfg.url);
     else if(mode==='languages')await languages(cfg);
     else if(mode==='wall')await require('./wall.cjs')(cfg,ask);
+    else if(mode==='preferences')await require('./preferences.cjs')(cfg,ask);
     else if(mode==='s4')await scale(cfg.url);
     else{
         const b=await chromium.launch({channel:'msedge',args:['--disable-background-networking','--disable-sync','--disable-component-update']});

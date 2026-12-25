@@ -3,6 +3,9 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub(crate) mod isolated;
+
 pub fn data_directory(local_app_data: &Path) -> PathBuf {
     local_app_data.join("SteamPlaytimeAtlas")
 }
@@ -34,7 +37,7 @@ impl Runtime<'_> {
     fn run(mut self, mode: Mode) -> io::Result<()> {
         self.host.initialize(&self.paths)?;
         self.host.refresh()?;
-        if mode.opens_offline_report() {
+        if mode.opens_after_refresh() {
             self.host.open_snapshot()?;
         }
         if mode == Mode::Tray {
@@ -63,14 +66,13 @@ pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
         {
             let root = std::env::var_os("LOCALAPPDATA").filter(|path| !path.is_empty());
             let path = root.as_deref().map(Path::new);
+            if isolated::requested() {
+                return isolated::launch(mode, path);
+            }
             match mode {
                 Mode::Verify => verify_response(path),
                 Mode::Tray => run_product_tray(path),
-                Mode::DefaultLaunch => match path.map(crate::resident::settings::preference) {
-                    Some(Ok(true)) => run_product_tray(path),
-                    Some(Err(_)) => Response::error(1, "EXECUTION_FAILED\n"),
-                    _ => run_short(path, mode),
-                },
+                Mode::DefaultLaunch => run_default(path),
                 Mode::Once | Mode::Report | Mode::Dashboard => run_short(path, mode),
                 _ => execution_response(Err(ExecutionError::NotImplemented)),
             }
@@ -84,13 +86,51 @@ pub fn launch_product(args: impl IntoIterator<Item = OsString>) -> Response {
 }
 
 #[cfg(windows)]
+fn run_default(path: Option<&Path>) -> Response {
+    use crate::resident::settings::{LaunchPreference, preference};
+    use crate::resident::{self, Issue};
+    match path
+        .ok_or(Issue::Access)
+        .and_then(|root| preference(root).map_err(resident::scheduler::store_issue))
+    {
+        Ok(LaunchPreference::App) => run_short(path, Mode::DefaultLaunch),
+        Ok(LaunchPreference::Tray) => run_product_tray(path),
+        Ok(LaunchPreference::Ask) => {
+            match resident::chooser::ask(path.expect("preference requires a local root")) {
+                Ok(true) => run_short(path, Mode::DefaultLaunch),
+                Ok(false) => Response::success(""),
+                Err(Issue::Publication) => {
+                    resident::tray::foreground_message("chooser.missing");
+                    Response::error(1, "REPORT_UNAVAILABLE_OPEN_APP_FIRST\n")
+                }
+                Err(issue) => {
+                    resident::tray::foreground_error(issue);
+                    Response::error(
+                        1,
+                        if issue == Issue::Browser {
+                            "BROWSER_FAILED\n"
+                        } else {
+                            "EXECUTION_FAILED\n"
+                        },
+                    )
+                }
+            }
+        }
+        Err(issue) => {
+            resident::tray::foreground_error(issue);
+            Response::error(1, "EXECUTION_FAILED\n")
+        }
+    }
+}
+
+#[cfg(windows)]
 fn run_short(path: Option<&Path>, mode: Mode) -> Response {
     use crate::resident::{self, Issue};
     let result = path.ok_or(Issue::Access).and_then(|root| {
         if mode == Mode::Dashboard {
             return resident::dashboard(root);
         }
-        if mode.opens_offline_report() {
+        if mode.opens_after_refresh() {
             return resident::foreground(
                 root,
                 resident::scheduler::WindowsBackend::new(root.to_owned(), None).with_reports(),
@@ -98,6 +138,11 @@ fn run_short(path: Option<&Path>, mode: Mode) -> Response {
         }
         resident::short(root, mode == Mode::Report, None)
     });
+    if mode.opens_after_refresh()
+        && let Err(issue) = result
+    {
+        resident::tray::foreground_error(issue);
+    }
     match result {
         Ok(()) => Response::success(""),
         Err(issue) => Response::error(

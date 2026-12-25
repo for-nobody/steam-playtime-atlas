@@ -127,7 +127,7 @@ fn m3c_01_new_database_has_a_stable_identity_without_reseeding() -> io::Result<(
     );
     let db = store.test_connection();
     assert_eq!(scalar(db, "PRAGMA main.application_id"), 0x5350_4154);
-    assert_eq!(scalar(db, "PRAGMA main.user_version"), 2);
+    assert_eq!(scalar(db, "PRAGMA main.user_version"), 3);
     assert_eq!(
         scalar(
             db,
@@ -204,7 +204,7 @@ fn m3c_02_incompatible_and_interrupted_stores_remain_untouched() -> io::Result<(
             StoreIssue::UnsupportedSchemaVersion,
         ),
         (
-            "PRAGMA user_version=3",
+            "PRAGMA user_version=4",
             StoreIssue::UnsupportedSchemaVersion,
         ),
         (
@@ -614,6 +614,10 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
         ),
         ("games", "app_id known_name name_source alias"),
         (
+            "interface_settings",
+            "singleton ask hint_seen theme accent glow shield motion parallax",
+        ),
+        (
             "open_processes",
             "open_id pid instance_no created_utc_micros",
         ),
@@ -729,7 +733,7 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
     assert_eq!(scalar(db, "SELECT count(*) FROM sqlite_temp_schema"), 0);
     assert_eq!(scalar(db, "SELECT count(*) FROM sessions"), 1);
     println!(
-        "M3C-07 tables=20 fields={fields} source_marker_matches=0 hidden_columns=0 temp_objects=0"
+        "M3C-07 tables=21 fields={fields} source_marker_matches=0 hidden_columns=0 temp_objects=0"
     );
     Ok(())
 }

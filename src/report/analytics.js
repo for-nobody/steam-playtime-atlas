@@ -87,23 +87,29 @@ const Stats = (() => {
         return {...q,first:starts[0],latest:starts.at(-1),longestId,longestDuration};
     }
 
-    function query(data,{keys=null,from=null,to=null,version=data.version}={}) {
+    function query(data,{keys=null,from=null,to=null,include=null,version=data.version}={}) {
         if (version!==data.version) throw Error('Snapshot version mismatch');
         const selected=new Set(keys??data.games.map((_,i)=>i));
         const whole=from===null && to===null;
         const inside=d=>whole || (d!==null && (from===null || d>=from) && (to===null || d<=to));
         const ids=new Set(), candidates=new Set(), days=new Map(), bins=new Map(), events=new Map();
-        const tails=new Map(), parts=[], intervals=[], byGame=data.games.map(()=>0n);
+        const tails=new Map(), parts=[], intervals=[], byGame=data.games.map(()=>0n), conflicts=new Set();
         let total=0n,sum=0n,unknown=0n,conflict=0n,overlap=0n;
         function event(at,id,part) {
             if (!events.has(at)) events.set(at,new Map());
             events.get(at).set(id,part);
         }
         data.sessions.forEach((s,id)=>{
-            if (!selected.has(s.game)) return;
+            // Scope the union before cutting it into days. Hiding a short row
+            // is a presentation choice and never supplies this predicate.
+            if (!selected.has(s.game)||include&&!include(s,id)) return;
             if (!s.counted) {
                 const v=current(s);
-                if (inside(localDay(v?.start)??localDay(v?.end))) candidates.add(id);
+                const day=localDay(v?.start)??(s.state==='Estimated'?null:localDay(v?.end));
+                if (inside(day)) candidates.add(id);
+                if (!whole&&s.state==='Provisional') split(s,(_a,_b,d)=>{
+                    if (inside(d)) candidates.add(id);
+                });
                 return;
             }
             if (s.span[0]===s.span[1]) {
@@ -129,7 +135,10 @@ const Stats = (() => {
                 const d=dates.size===1?[...dates][0]:null;
                 const length=b-a;
                 if(!dates.size) unknown+=length;
-                if(dates.size>1) conflict+=length;
+                if(dates.size>1) {
+                    conflict+=length;
+                    for(const [id,part] of live)if(part.d!==null)conflicts.add(id);
+                }
                 if(inside(d)) {
                     const offset=offsets.size===1?[...offsets][0]:null;
                     total+=length;
@@ -171,7 +180,7 @@ const Stats = (() => {
         }
         const lastDay=data.offset===null?null:dayAt(data.cutoff,data.offset);
         const assigned=[...days.values()].reduce((s,t)=>s+t,0n);
-        return {ids,candidates,parts,intervals,total,sum,duplicate:sum-total,overlap,byGame,days,
+        return {ids,candidates,parts,intervals,total,sum,duplicate:sum-total,overlap,byGame,days,conflicts,
             unknown,conflict,assigned,average:days.size?assigned/BigInt(days.size):null,
             ...habits(days,bins,lastDay===null?null:Math.min(to??lastDay,lastDay))};
     }

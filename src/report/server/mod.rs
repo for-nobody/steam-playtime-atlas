@@ -1,4 +1,4 @@
-//! Explicit, ephemeral editor. The socket side never sees a Store or a path.
+//! Ephemeral local UI. The socket side never sees a Store or a path.
 mod api;
 mod http;
 mod wallpaper;
@@ -64,21 +64,49 @@ const STALE: Fault = Fault(409, "PREVIEW_STALE");
 const CONFLICT: Fault = Fault(409, "REVISION_CONFLICT");
 type Answer = Result<Value, Fault>;
 
+/// Scoped editing can only begin inside an existing browse tab.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Launch {
+    #[default]
+    Browse,
+    // A tray request chooses the initial view, never an edit grant.
+    Page(&'static str),
+    Guide(Guide),
+    Explicit,
+}
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Browse,
+    Guide,
+    Scoped,
+    Explicit,
+}
 struct Grant {
-    restricted: bool,
+    // Cached for the listener. Only the serial writer owns the operation.
+    mode: Mode,
     csrf: String,
     expires: u64,
     maximum: u64,
     data: Arc<Mutex<api::Tab>>,
 }
 impl Grant {
-    fn touch(&mut self, now: u64) {
+    fn touch(&mut self, now: u64) -> Result<(), Fault> {
+        if now >= self.expires {
+            return Err(LOCKED);
+        }
         self.expires = (now + 600_000).min(self.maximum);
+        Ok(())
+    }
+    fn stamp(&self, response: &mut Value, now: u64) {
+        response["mode"] = json!(self.mode);
+        response["remaining"] = json!(self.expires.saturating_sub(now));
+        response["maximum"] = json!(self.maximum.saturating_sub(now));
     }
 }
 #[derive(Default)]
 struct Access {
-    launches: HashMap<String, (u64, Option<Guide>)>,
+    launches: HashMap<String, (u64, Launch)>,
     tabs: HashMap<String, Grant>,
     stopped: bool,
 }
@@ -97,7 +125,7 @@ struct Shared {
     queue: SyncSender<Job>,
     wake: Box<dyn Fn() + Send + Sync>,
     #[cfg(test)]
-    shift: std::sync::atomic::AtomicU64,
+    shift: Arc<std::sync::atomic::AtomicU64>,
 }
 impl Shared {
     fn now(&self) -> u64 {
@@ -126,17 +154,36 @@ impl Shared {
         let key = token()?;
         let csrf = token()?;
         let now = self.now();
-        g.tabs.insert(
-            key.clone(),
-            Grant {
-                csrf: csrf.clone(),
-                expires: now + 600_000,
-                maximum: now + 3_600_000,
-                restricted: scope.is_some(),
-                data: Arc::new(Mutex::new(api::Tab::new(scope))),
-            },
-        );
-        Ok(json!({"token":key,"csrf":csrf,"remaining":600000}))
+        let tab = api::Tab::new(scope);
+        let grant = Grant {
+            csrf: csrf.clone(),
+            expires: now + 600_000,
+            maximum: now + 3_600_000,
+            mode: tab.mode(),
+            data: Arc::new(Mutex::new(tab)),
+        };
+        let mut response = json!({"token":key,"csrf":csrf});
+        grant.stamp(&mut response, now);
+        g.tabs.insert(key, grant);
+        Ok(response)
+    }
+    /// Replace the grant under one lock. Drop old handles, selections, previews
+    /// and requests. Neither switching modes nor refreshing resets the clock.
+    fn rotate(&self, key: &str, tab: api::Tab) -> Answer {
+        let next = token()?;
+        let csrf = token()?;
+        let mut g = self.access();
+        let old = g.tabs.remove(key).ok_or(LOCKED)?;
+        let grant = Grant {
+            mode: tab.mode(),
+            csrf: csrf.clone(),
+            data: Arc::new(Mutex::new(tab)),
+            ..old
+        };
+        let mut response = json!({"token":next,"csrf":csrf});
+        grant.stamp(&mut response, self.now());
+        g.tabs.insert(next, grant);
+        Ok(response)
     }
     fn active(&self) -> bool {
         let mut g = self.access();
@@ -161,11 +208,15 @@ pub(crate) struct Server {
 pub(crate) struct Job {
     key: String,
     csrf: String,
+    action: Option<String>,
     command: api::Command,
     reply: SyncSender<Answer>,
 }
 impl Server {
-    pub(crate) fn start(wake: impl Fn() + Send + Sync + 'static) -> Result<(Self, String), Fault> {
+    pub(crate) fn launch(
+        wake: impl Fn() + Send + Sync + 'static,
+        mode: Launch,
+    ) -> Result<(Self, String), Fault> {
         let bind = || -> io::Result<TcpListener> {
             let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
             socket.set_exclusive_address(true)?;
@@ -193,7 +244,7 @@ impl Server {
             jobs,
             listener: None,
         };
-        let launch = this.issue()?;
+        let launch = this.issue_as(mode)?;
         this.listener = Some(
             thread::Builder::new()
                 .spawn(move || http::listen(listener, shared))
@@ -201,7 +252,7 @@ impl Server {
         );
         Ok((this, launch))
     }
-    pub(crate) fn issue(&self) -> Result<String, Fault> {
+    pub(crate) fn issue_as(&self, mode: Launch) -> Result<String, Fault> {
         let mut g = self.shared.access();
         if g.stopped {
             return Err(LOCKED);
@@ -211,19 +262,24 @@ impl Server {
         }
         let launch = token()?;
         g.launches
-            .insert(launch.clone(), (self.shared.now() + 60_000, None));
+            .insert(launch.clone(), (self.shared.now() + 60_000, mode));
         Ok(format!("http://{}/#{launch}", self.shared.host))
     }
     pub(crate) fn reviewing(&self) -> bool {
         let granted = self.shared.access();
-        granted.launches.values().any(|(_, g)| g.is_some())
-            || granted.tabs.values().any(|t| t.restricted)
+        granted
+            .launches
+            .values()
+            .any(|(_, g)| matches!(g, Launch::Guide(_)))
+            || granted.tabs.values().any(|t| t.mode == Mode::Guide)
     }
-    pub(crate) fn restrict(&self, url: &str, scope: Guide) -> Result<(), Fault> {
-        let (_, token) = url.split_once('#').ok_or(LOCKED)?;
-        let mut access = self.shared.access();
-        access.launches.get_mut(token).ok_or(LOCKED)?.1 = Some(scope);
-        Ok(())
+    pub(crate) fn browsing(&self) -> bool {
+        let granted = self.shared.access();
+        granted
+            .launches
+            .values()
+            .any(|(_, g)| !matches!(g, Launch::Explicit))
+            || granted.tabs.values().any(|t| t.mode != Mode::Explicit)
     }
     pub(crate) fn cancel_launch(&self, url: &str) {
         if let Some((_, fragment)) = url.split_once('#') {
@@ -246,6 +302,10 @@ impl Server {
     }
     pub(crate) fn next(&self, timeout: Duration) -> Option<Job> {
         self.jobs.recv_timeout(timeout).ok()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_clock(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.shared.shift.clone()
     }
     #[cfg(test)]
     pub(crate) fn advance(&self, ms: u64) {

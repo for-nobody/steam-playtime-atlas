@@ -16,6 +16,7 @@ use crate::recovery::events::{self, BootAnchor, Trigger};
 use crate::recovery::pipeline::{Recovery, Run};
 use crate::recovery::process::Windows;
 use crate::recovery::rules::BootId;
+use crate::report::server::{Launch, Server};
 use crate::storage::schema::{Store, StoreIssue};
 use crate::timing::commit::Context;
 use crate::timing::pipeline::{self, SyncIssue, SyncOptions, SyncResult};
@@ -72,13 +73,17 @@ pub(crate) struct WindowsBackend {
     retry: Duration,
     report: Report,
     totals_version: Option<i64>,
-    editor: Option<crate::report::server::Server>,
+    editor: Option<Server>,
     #[cfg(test)]
     pub(crate) fail_bind: bool,
+    #[cfg(test)]
+    pub(crate) fail_browser: bool,
     #[cfg(test)]
     pub(crate) rounds: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     #[cfg(test)]
     pub(crate) launch: Option<std::sync::mpsc::Sender<String>>,
+    #[cfg(test)]
+    pub(crate) test_clock: Option<std::sync::mpsc::Sender<Arc<std::sync::atomic::AtomicU64>>>,
     editor_epoch: u64,
     editor_clock: Option<ClockSample>,
     publisher: Option<crate::report::publish::Publisher>,
@@ -119,9 +124,13 @@ impl WindowsBackend {
             #[cfg(test)]
             fail_bind: false,
             #[cfg(test)]
+            fail_browser: false,
+            #[cfg(test)]
             rounds: None,
             #[cfg(test)]
             launch: None,
+            #[cfg(test)]
+            test_clock: None,
             editor_epoch: 0,
             editor_clock: None,
             publisher: None,
@@ -149,12 +158,12 @@ impl WindowsBackend {
         control: &super::Control,
         launch: impl FnOnce(&str) -> bool,
     ) -> Result<(), Issue> {
-        self.open_scoped(control, None, launch)
+        self.open_scoped(control, Launch::Explicit, launch)
     }
     fn open_scoped(
         &mut self,
         control: &super::Control,
-        scope: Option<crate::storage::schema::preferences::Guide>,
+        scope: Launch,
         launch: impl FnOnce(&str) -> bool,
     ) -> Result<(), Issue> {
         #[cfg(test)]
@@ -167,17 +176,18 @@ impl WindowsBackend {
             _ => Issue::ReportData,
         })?);
         let url = if let Some(server) = self.editor.as_ref().filter(|s| s.active()) {
-            server.issue().map_err(|_| Issue::Busy)?
+            server.issue_as(scope).map_err(|_| Issue::Busy)?
         } else {
             let wake = control.clone();
-            let (server, url) = crate::report::server::Server::start(move || wake.notify_editor())
-                .map_err(|_| Issue::Busy)?;
+            let (server, url) =
+                Server::launch(move || wake.notify_editor(), scope).map_err(|_| Issue::Busy)?;
             self.editor = Some(server);
             url
         };
         let server = self.editor.as_ref().unwrap();
-        if let Some(scope) = scope {
-            server.restrict(&url, scope).map_err(|_| Issue::Busy)?;
+        #[cfg(test)]
+        if let Some(clock) = self.test_clock.take() {
+            clock.send(server.test_clock()).expect("clock receiver");
         }
         {
             let mut state = control.state();
@@ -196,10 +206,42 @@ impl WindowsBackend {
             server.cancel_launch(&url);
             if !server.active() {
                 self.editor = None;
+                control.state().revoke_editor = None;
             }
             return Err(Issue::Browser);
         }
         Ok(())
+    }
+
+    fn open_interactive(&mut self, control: &super::Control, scope: Launch) -> Result<(), Issue> {
+        #[cfg(test)]
+        let target = self.launch.clone();
+        #[cfg(test)]
+        let fail_browser = self.fail_browser;
+        let open = |uri: &str| {
+            #[cfg(test)]
+            {
+                !(fail_browser && uri.starts_with("http:"))
+                    && target
+                        .as_ref()
+                        .is_some_and(|tx| tx.send(uri.into()).is_ok())
+            }
+            #[cfg(not(test))]
+            {
+                super::tray::open_uri(uri)
+            }
+        };
+        match self.open_scoped(control, scope, open) {
+            // Only a failed launch may open one validated offline snapshot.
+            // A successful shell handoff owns the tab even if it never redeems.
+            Err(Issue::Busy | Issue::Browser) => {
+                crate::report::publish::open_with(&self.parent, false, |uri| match scope {
+                    Launch::Page(name) => open(&format!("{uri}#readonly-{name}")),
+                    _ => open(&format!("{uri}#readonly")),
+                })
+            }
+            result => result,
+        }
     }
 
     fn bind_source(&mut self) -> bool {
@@ -314,11 +356,11 @@ impl WindowsBackend {
         {
             return Ok(value);
         }
-        let (prefer_tray, launch_at_login) = Store::open_read_only(&self.parent)
-            .and_then(|store| store.resident_preferences())
-            .map_err(store_issue)?;
+        let store = Store::open_read_only(&self.parent).map_err(store_issue)?;
+        let (prefer_tray, launch_at_login) = store.resident_preferences().map_err(store_issue)?;
         Ok(Settings {
             prefer_tray,
+            ask: store.launch_mode().map_err(store_issue)? == 2,
             launch_at_login,
             ..Settings::default()
         })
@@ -623,39 +665,33 @@ impl Backend for WindowsBackend {
     fn reviewing(&self) -> bool {
         self.editor.as_ref().is_some_and(|s| s.reviewing())
     }
+    fn browsing(&self) -> bool {
+        self.editor.as_ref().is_some_and(|s| s.browsing())
+    }
+    fn open_page(
+        &mut self,
+        control: &super::Control,
+        page: super::Destination,
+    ) -> Result<(), Issue> {
+        use super::Destination::*;
+        let scope = match page {
+            Overview => Launch::Browse,
+            Records => Launch::Page("records"),
+            Pending => Launch::Page("pending"),
+            Diagnostics => Launch::Page("diagnostics"),
+        };
+        self.open_interactive(control, scope)
+    }
     fn open_review(&mut self, control: &super::Control, automatic: bool) -> Result<(), Issue> {
         let scope = Store::open_write(&self.parent)
             .and_then(|mut w| w.guide_target(automatic))
             .map_err(store_issue)?;
-        #[cfg(test)]
-        let target = self.launch.clone();
-        let open = |uri: &str| {
-            #[cfg(test)]
-            {
-                target
-                    .as_ref()
-                    .is_some_and(|tx| tx.send(uri.into()).is_ok())
-            }
-            #[cfg(not(test))]
-            {
-                super::tray::open_uri(uri)
-            }
-        };
-        let fallback = if let Some(scope) = scope {
-            match self.open_scoped(control, Some(scope), open) {
-                Err(Issue::Busy) => true,
-                result => return result,
-            }
+        let fallback = if automatic {
+            Launch::Browse
         } else {
-            false
+            Launch::Page("history")
         };
-        crate::report::publish::open_with(&self.parent, false, |uri| {
-            if fallback {
-                open(&format!("{uri}#readonly"))
-            } else {
-                open(uri)
-            }
-        })
+        self.open_interactive(control, scope.map_or(fallback, Launch::Guide))
     }
 
     fn open_editor(&mut self, control: &super::Control) -> Result<(), Issue> {
@@ -711,9 +747,10 @@ impl Backend for WindowsBackend {
                 offset: clock.offset(),
                 calendar: &self.calendar,
                 sync,
-                unavailable: false,
+                unavailable: self.report.coverage == Coverage::Unavailable,
                 page_size: 256,
             };
+            let refresh_preferences = job.changes_preferences();
             let changed = server.process(job, &self.parent, request(sync.as_ref()), epoch, || {
                 let saved = self
                     .publisher
@@ -722,6 +759,10 @@ impl Backend for WindowsBackend {
                 publication = Some(saved);
                 saved
             });
+            if refresh_preferences {
+                let settings = self.preferences().ok();
+                control.update(|s| s.snapshot.settings = settings);
+            }
             if changed && self.update_counts(None).is_err() {
                 self.report.pending = None;
             }
@@ -736,6 +777,8 @@ impl Backend for WindowsBackend {
         }
         if server.active() {
             self.editor = Some(server);
+        } else {
+            control.state().revoke_editor = None;
         }
     }
 
@@ -761,6 +804,7 @@ impl Backend for WindowsBackend {
     fn settings(&mut self, action: Action) -> (Option<Settings>, Result<(), Issue>) {
         let result = match action {
             Action::PreferTray(enabled) => settings::write_default_tray(&self.parent, enabled),
+            Action::LaunchMode(value) => settings::write_mode(&self.parent, value),
             Action::LaunchAtLogin(_) if !cfg!(test) => Registry::product()
                 .and_then(|registry| settings::update(&self.parent, &registry, action)),
             _ => Err(Issue::Access),

@@ -17,6 +17,8 @@ mod commit_worker;
 mod edit_cases;
 #[path = "support/m10.rs"]
 mod m10;
+#[path = "support/m11_authority.rs"]
+mod m11_authority;
 #[path = "../src/report/mod.rs"]
 mod report;
 #[path = "support/report_cases.rs"]

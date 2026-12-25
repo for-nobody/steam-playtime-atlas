@@ -54,6 +54,10 @@ fn unknown_partial_paused_and_failed_statuses_remain_distinguishable() {
                 phase: Phase::Stopping,
                 ..healthy
             }),
+            status(Snapshot {
+                busy: true,
+                ..healthy
+            }),
         ];
         assert_eq!(
             values

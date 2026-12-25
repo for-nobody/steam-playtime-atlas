@@ -1,6 +1,9 @@
 //! Private control pipe for the test driver. No URL, headers, or payloads on argv.
 use super::*;
-use report::{publish::Publisher, server::Server};
+use report::{
+    publish::Publisher,
+    server::{Launch, Server},
+};
 use std::os::windows::fs::OpenOptionsExt;
 use std::sync::mpsc;
 use std::{
@@ -38,7 +41,7 @@ fn driver(case: &str) -> io::Result<()> {
     let mut committed = None;
     let mut barrier = None;
     let mut observations = 0;
-    let (server, first) = Server::start(|| {}).unwrap();
+    let (server, first) = Server::launch(|| {}, Launch::Explicit).unwrap();
     let mut child = Command::new("node")
         .arg("tests/report/editor.cjs")
         .arg(case)
@@ -75,9 +78,9 @@ fn driver(case: &str) -> io::Result<()> {
             }
             if let Ok(event) = rx.try_recv() {
                 let response = match event.as_str() {
-                    "open" => server.issue().unwrap(),
+                    "open" => server.issue_as(Launch::Explicit).unwrap(),
                     "limit" => {
-                        assert!(server.issue().is_err());
+                        assert!(server.issue_as(Launch::Explicit).is_err());
                         "ok".into()
                     }
                     "hold" => {

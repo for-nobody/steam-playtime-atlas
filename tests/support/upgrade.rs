@@ -115,7 +115,7 @@ fn m10a_encrypted_v1_upgrade_and_failures() -> io::Result<()> {
     case.store.language(4).unwrap();
     case.store.guide(1).unwrap();
     case.store.guide(2).unwrap();
-    case.store.appearance(16, 75, Some(None)).unwrap();
+    case.store.appearance(16, 75, Some(None), None).unwrap();
     case.reopen();
     assert_eq!(case.store.display().unwrap().locale, 4);
     assert_eq!(case.store.display().unwrap().guide, 2);

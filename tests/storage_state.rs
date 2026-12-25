@@ -1081,7 +1081,18 @@ fn m3e_08_marked_inputs_and_repeated_apps_leave_only_bounded_state() -> io::Resu
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap()
         };
-        assert_eq!(tables.len(), 20);
+        assert_eq!(tables.len(), 21);
+        // The v3 preferences singleton must not introduce a free-form field
+        // that could retain input from the collector.
+        assert_eq!(count(db, "interface_settings"), 1);
+        let non_integer: i64 = db
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('interface_settings') WHERE type <> 'INTEGER'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(non_integer, 0);
         for table in tables {
             let mut columns = db
                 .prepare("SELECT name FROM pragma_table_info(?1) WHERE type IN ('TEXT','BLOB')")

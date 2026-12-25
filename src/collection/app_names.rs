@@ -82,6 +82,12 @@ impl LibrarySet {
             main: true,
             steamapps: main,
         });
+        // An isolated launch must not follow additional library roots named
+        // by a manifest outside the caller's explicitly selected source.
+        #[cfg(not(test))]
+        if crate::lifecycle::isolated::requested() {
+            return inventory;
+        }
         let folders = match folders.and_then(|bytes| parse(&bytes).map_err(MetadataIssue::Format)) {
             Ok(folders) => folders,
             Err(issue) => {

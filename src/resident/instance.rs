@@ -51,6 +51,8 @@ pub enum Request {
     EditorReceipt = 8,
     Foreground = 9,
     ForegroundReceipt = 10,
+    // Read-only probe for the launch prompt. No queue entry or receipt.
+    Status = 11,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,14 +92,18 @@ pub enum Claim<'scope> {
 }
 
 pub struct Owner<'scope> {
-    mutex: OwnedHandle,
+    _lock: Lock,
     endpoint: Endpoint,
     _scope: &'scope Scope,
+}
+
+struct Lock {
+    mutex: OwnedHandle,
     // Windows mutex ownership belongs to the acquiring thread.
     _thread: PhantomData<Rc<()>>,
 }
 
-impl Drop for Owner<'_> {
+impl Drop for Lock {
     fn drop(&mut self) {
         unsafe { ReleaseMutex(self.mutex.as_raw_handle()) };
     }
@@ -139,29 +145,40 @@ impl Scope {
     }
 
     pub fn claim(&self) -> Result<Claim<'_>, Issue> {
+        Ok(match self.try_lock(&self.endpoint.mutex)? {
+            Some(lock) => Claim::Owner(Owner {
+                _lock: lock,
+                endpoint: self.endpoint.clone(),
+                _scope: self,
+            }),
+            None => Claim::Occupied,
+        })
+    }
+
+    // A separate name deliberately grants no ability to listen or write.
+    pub(super) fn chooser_lock(&self) -> Result<Option<impl Drop>, Issue> {
+        let mut name = self.endpoint.mutex.clone();
+        name.pop();
+        name.extend(wide("-chooser"));
+        self.try_lock(&name)
+    }
+
+    fn try_lock(&self, name: &[u16]) -> Result<Option<Lock>, Issue> {
         let endpoint = &self.endpoint;
         let security = descriptor(&format!("O:{0}D:P(A;;0x00100001;;;{0})", endpoint.sid))
             .map_err(|_| Issue::Access)?;
-        let handle = unsafe {
-            CreateMutexExW(
-                &attributes(&security),
-                endpoint.mutex.as_ptr(),
-                0,
-                0x0010_0001,
-            )
-        };
+        let handle =
+            unsafe { CreateMutexExW(&attributes(&security), name.as_ptr(), 0, 0x0010_0001) };
         if handle.is_null() {
             return Err(Issue::Access);
         }
         let mutex = unsafe { OwnedHandle::from_raw_handle(handle) };
         match unsafe { WaitForSingleObject(handle, 0) } {
-            0 | 128 => Ok(Claim::Owner(Owner {
+            0 | 128 => Ok(Some(Lock {
                 mutex,
-                endpoint: endpoint.clone(),
-                _scope: self,
                 _thread: PhantomData,
             })),
-            258 => Ok(Claim::Occupied),
+            258 => Ok(None),
             _ => Err(Issue::Access),
         }
     }
@@ -402,6 +419,8 @@ fn dispatch(
             Phase::Ready | Phase::Pausing | Phase::Paused | Phase::Resuming
         );
     let response = match kind {
+        11 if matches!(snapshot.phase, Phase::Paused | Phase::Pausing) => Response::Paused,
+        11 => Response::Ready,
         1..=10 if matches!(snapshot.phase, Phase::Stopping | Phase::Stopped) => Response::Stopping,
         1..=10 if !ready => Response::Pending,
         1 => Response::Ready,

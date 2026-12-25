@@ -86,7 +86,7 @@ pub(super) fn verify_contents(snapshot: &rusqlite::Transaction<'_>) -> Result<()
             return Err(VerifyIssue::Inconsistent);
         }
     }
-    if super::schema_version(snapshot)? == 2 {
+    if super::schema_version(snapshot)? >= 2 {
         for query in REVIEW_CHECKS {
             if snapshot.query_row(query, [], |row| row.get::<_, bool>(0))? {
                 return Err(VerifyIssue::Inconsistent);

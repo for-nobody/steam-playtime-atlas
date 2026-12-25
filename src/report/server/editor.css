@@ -1,5 +1,9 @@
 .edit-bar{margin:0 0 12px;padding:8px 12px;border:1px solid var(--edge);border-radius:9px;background:rgb(var(--surface)/.86)}
-.edit-bar .expiry{font-variant-numeric:tabular-nums}
+.expiry-notice .expiry{font-variant-numeric:tabular-nums;font-weight:600}
+.edit-bar [hidden],.expiry-notice[hidden],.expiry-notice [hidden]{display:none}
+.expiry-notice .renew-session{border:1px solid currentColor}
+dialog>.expiry-notice{position:sticky;top:0;z-index:1;background:rgb(var(--surface));padding:8px 12px;border-bottom:1px solid var(--edge)}
+.edit-bar .end-session{margin-inline-start:auto}
 .edit-note:empty{display:none}
 .edit-note{flex-basis:100%;overflow-wrap:anywhere}
 .edit-strong{background:var(--accent);color:var(--bg);font-weight:600}
@@ -18,3 +22,49 @@
 .edit-actions{position:sticky;bottom:0;background:rgb(var(--surface));padding:12px 18px;border-top:1px solid var(--edge)}
 .edit-error{white-space:pre-wrap;color:var(--warn)}
 @media(max-width:510px){.edit-point,.edit-preview .values,.edit-preview .impact{grid-template-columns:minmax(0,1fr)}.editor>.stack{padding:12px}.edit-actions{padding:10px}}
+
+/* The welcome surface has no dashboard navigation until the grant rotates. */
+body.welcoming{padding:0}
+.welcoming #wall{background:radial-gradient(ellipse at 10% 0%,#288ae966,transparent 70%),radial-gradient(ellipse at 90% 98%,#8965de66,transparent 75%),var(--bg)}
+.light .welcoming #wall{opacity:.47}
+.welcoming header{position:static;border:0;background:transparent;width:auto;padding:12px}
+.welcoming .brand{padding:0;gap:10px;font-size:15px}
+.welcoming main{max-width:unset;padding:0 14px}
+.welcoming footer,.welcoming .edit-bar>strong,.welcoming .guide-card :empty:not(i):not(input){display:none}
+.welcome-tools{justify-content:flex-end}
+.welcome-tools .edit-bar{border:0;margin:0;padding:0;background:none;font-size:12px}
+.welcome-view{display:grid;place-items:center;min-height:calc(100dvh - 160px);padding:16px 0 40px}
+.guide-card{width:min(495px,100%);min-width:0;border-radius:18px;background:rgb(var(--surface)/.94);border:1px solid var(--edge);box-shadow:0 18px 55px #10204820,0 2px 8px #10204810;overflow:hidden;font-size:14px}
+.welcome-band{display:flex;align-items:center;gap:17px;padding:26px 28px;color:white;background:
+ radial-gradient(ellipse 85% 140% at 85% 170%,#b8cfff44 58%,transparent 59%),
+ radial-gradient(ellipse 85% 140% at 105% 135%,#b8cfff30 58%,transparent 59%),
+ linear-gradient(114deg,color-mix(in srgb,var(--accent),#153789 54%),#5950c6)}
+.welcome-band h1{font-size:20px;font-weight:600}
+.welcome-pad{position:relative;width:35px;height:22px;flex:none;border-radius:11px 11px 7px 7px;background:white}
+.welcome-pad i{position:absolute;inset:6px auto auto 5px;width:10px;height:10px;background:linear-gradient(#4057ad,#4057ad) center/100% 3px no-repeat,linear-gradient(#4057ad,#4057ad) center/3px 100% no-repeat}
+.welcome-pad i+i{inset:6px 5px auto auto;width:4px;height:4px;background:#4057ad;box-shadow:-5px 5px #4057ad;border-radius:50%}
+.welcome-body{padding:24px 28px;gap:10px}
+.welcome-body h2{font-size:19px}
+.welcome-body .sub{font-size:13px}
+.welcome-body summary{padding:5px 0}
+.welcome-body .welcome-games{margin:10px 0}
+.welcome-lines,.welcome-games{max-height:240px;overflow:auto}
+.welcome-body label{display:flex;align-items:flex-start;gap:6px}
+.welcome-actions{padding:16px 24px;border-top:1px solid var(--edge);background:var(--hover);flex-direction:row-reverse}
+.welcome-actions button{padding:9px 15px}
+.welcome-actions .later-review{margin-right:auto}
+@media(min-width:650px){.welcome-tools{margin-top:-43px;margin-left:200px}}
+@media(max-width:520px){.welcome-body,.welcome-band,.welcome-actions{padding:18px}.welcome-actions{flex-direction:column}.welcome-actions button{width:100%}}
+@media(forced-colors:active){.guide-card,.welcome-band{border:1px solid CanvasText}.welcome-pad{display:none}}
+
+.edit-actions button[hidden],.review [hidden],.guide-card [hidden]{display:none}
+.session>.inline-editor{position:relative;inset:auto;width:100%;grid-column:1/-1;margin:8px 0;max-height:none;box-shadow:none;border-color:var(--accent)}
+.inline-editor.detached{position:fixed;top:5vh;z-index:4;overflow:auto}
+.inline-editor .edit-point{grid-template-columns:repeat(2,minmax(0,1fr))}
+.edit-advanced,.edit-detail,.edit-both{padding-block:4px}
+.edit-advanced>.stack,.edit-both>.edit-point,.edit-detail .values{margin-top:8px}
+.edit-advanced .offset-field{display:flex;align-items:center;justify-content:space-between}
+.offset-field input{width:105px}
+.editor .edit-actions{flex-wrap:wrap}
+.edit-actions .save-edit,.edit-actions .save-review{margin-inline-start:auto}
+@media(max-width:560px){.inline-editor .edit-point{grid-template-columns:minmax(0,1fr)}}
