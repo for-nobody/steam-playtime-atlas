@@ -17,11 +17,13 @@ mod storage;
 #[path = "../src/timing/mod.rs"]
 mod timing;
 pub use steam_playtime_atlas::lifecycle;
-pub(crate) use storage::schema;
+pub(crate) use storage::{domain, schema};
 #[path = "support/commit_worker.rs"]
 mod commit_worker;
 #[path = "support/edit_desktop.rs"]
 mod desktop;
+#[path = "support/m10_startup.rs"]
+mod m10_startup;
 #[path = "support/m9_resources.rs"]
 mod m9_resources;
 #[path = "support/recovery_child.rs"]
@@ -30,6 +32,8 @@ mod recovery_child;
 pub mod sandbox;
 #[path = "support/storage.rs"]
 mod vault;
+#[path = "support/writer.rs"]
+mod writer;
 
 use collection::log_events::LogRole;
 use resident::instance::{Claim, Request, Response, Scope};
@@ -751,7 +755,7 @@ fn m7i_short_and_rebuild_are_isolated() -> io::Result<()> {
     let db = store.test_connection();
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
         .unwrap();
-    db.execute_batch("PRAGMA user_version=2").unwrap();
+    db.execute_batch("PRAGMA user_version=3").unwrap();
     drop(store);
     let failure = product()?;
     assert_eq!(failure.status.code(), Some(1));

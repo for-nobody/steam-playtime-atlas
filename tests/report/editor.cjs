@@ -92,7 +92,7 @@ async function boundaryBrowser(b){
     await new Promise(r=>other.listen(0,'127.0.0.1',r));
     try{
         const base='http://127.0.0.1:'+other.address().port;
-        const ctx=await b.newContext({serviceWorkers:'block'});
+        const ctx=await b.newContext({locale:'zh-CN',serviceWorkers:'block'});
         await ctx.route('**/*',r=>[base,origin,'null'].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
         const page=await ctx.newPage();
         page.setDefaultTimeout(3000);
@@ -189,8 +189,8 @@ async function limits(url){
     await close(tab);
 }
 async function flows(b,url,copy){
-    const ctx=await b.newContext({serviceWorkers:'block',reducedMotion:'reduce',viewport:{width:760,height:840}});
-    const failures=[],allowed=['/','/editor.js','/style.css','/exchange','/snapshot','/preview','/commit','/result','/rebuild','/close'];
+    const ctx=await b.newContext({locale:'zh-CN',serviceWorkers:'block',reducedMotion:'reduce',viewport:{width:760,height:840}});
+    const failures=[],allowed=['/','/editor.js','/style.css','/exchange','/snapshot','/preview','/commit','/result','/rebuild','/close','/wallpaper'];
     let drop=false,rebuilds=0,lookups=0,lag=false,release,paused;
     await ctx.route('**/*',async route=>{
         const u=new URL(route.request().url());
@@ -314,7 +314,7 @@ async function flows(b,url,copy){
     await q.locator('.edit-note').filter({hasText:'尚未更新'}).waitFor({state:'detached'});
     assert.equal(rebuilds,1);assert.equal(lookups,1);
     await mark('offline');
-    const local=await b.newContext({offline:true,serviceWorkers:'block'});
+    const local=await b.newContext({locale:'zh-CN',offline:true,serviceWorkers:'block'});
     const offline=await local.newPage();
     offline.on('request',r=>{if(!r.url().startsWith('file:')||r.resourceType()!=='document')failures.push('offline');});
     offline.on('pageerror',()=>failures.push('offline-script'));
@@ -334,7 +334,7 @@ async function flows(b,url,copy){
         assert(await tab.evaluate(async()=>!localStorage.length&&!sessionStorage.length&&
             !(await indexedDB.databases()).length&&!(await caches.keys()).length&&!location.hash));
     }
-    await click(q,'活动日历');await click(q,'概览');await click(q,'外观');
+    await click(q,'活动日历');await click(q,'概览');await click(q,'设置');
 
     await mark('expire');
     await p.reload();await visible(p,'本机编辑已失效，请从托盘或 --dashboard 重新打开并核对历史。');

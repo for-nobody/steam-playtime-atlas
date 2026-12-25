@@ -18,7 +18,7 @@ mod storage;
 mod timing;
 pub use steam_playtime_atlas::lifecycle;
 
-use resident::tray::{status, verify_menu};
+use resident::tray::{status_in, verify_menu};
 use resident::{Control, Coverage, Issue, Phase, Snapshot};
 
 #[test]
@@ -29,39 +29,45 @@ fn unknown_partial_paused_and_failed_statuses_remain_distinguishable() {
         listening: true,
         ..Snapshot::default()
     };
-    let values = [
-        status(Snapshot::default()),
-        status(healthy),
-        status(Snapshot {
-            coverage: Coverage::Unavailable,
-            ..healthy
-        }),
-        status(Snapshot {
-            phase: Phase::Paused,
-            ..healthy
-        }),
-        status(Snapshot {
-            coverage: Coverage::Partial,
-            ..healthy
-        }),
-        status(Snapshot {
-            error: Some(Issue::Key),
-            ..healthy
-        }),
-        status(Snapshot {
-            phase: Phase::Stopping,
-            ..healthy
-        }),
-    ];
-    assert_eq!(
-        values
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
-        values.len()
-    );
-    assert!(values[3].contains("补读"));
-    assert!(values.iter().all(|text| text.starts_with("PlaytimeAtlas")));
+    for lang in 0..4 {
+        let status = |s| status_in(s, lang);
+        let values = [
+            status(Snapshot::default()),
+            status(healthy),
+            status(Snapshot {
+                coverage: Coverage::Unavailable,
+                ..healthy
+            }),
+            status(Snapshot {
+                phase: Phase::Paused,
+                ..healthy
+            }),
+            status(Snapshot {
+                coverage: Coverage::Partial,
+                ..healthy
+            }),
+            status(Snapshot {
+                error: Some(Issue::Key),
+                ..healthy
+            }),
+            status(Snapshot {
+                phase: Phase::Stopping,
+                ..healthy
+            }),
+        ];
+        assert_eq!(
+            values
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            values.len()
+        );
+        if lang == 0 {
+            assert!(values[3].contains("补读"));
+        }
+        assert!(values.iter().all(|s| s.encode_utf16().count() < 128));
+        assert!(values.iter().all(|text| text.starts_with("PlaytimeAtlas")));
+    }
 }
 
 #[test]

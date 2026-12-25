@@ -1,6 +1,7 @@
 //! Rust owns identities and effective values. A preview consumes a detached
 //! projection, never a database handle. Only the server keeps the write intent.
 pub(crate) mod commit;
+pub(crate) mod review;
 use super::{Report, Request, Time};
 use crate::collection::log_events::AppIdentity;
 use crate::storage::{
@@ -20,6 +21,7 @@ use crate::timing::{
 use std::collections::BTreeMap;
 
 pub(crate) struct View {
+    pub archive: crate::storage::schema::history::review::Archive,
     pub report: Report,
     pub apps: Vec<AppIdentity>,
     pub games: BTreeMap<AppIdentity, GameBasis>,
@@ -51,6 +53,7 @@ pub(crate) fn capture(store: &mut Store, request: Request<'_>) -> Result<View, S
         return Err(StoreIssue::InvalidMetadata);
     }
     Ok(View {
+        archive: view.archive()?,
         report,
         apps,
         games,
@@ -79,6 +82,7 @@ pub(crate) enum Intent {
     Alias(AppIdentity, Option<String>),
 }
 pub(crate) enum Change {
+    Review(crate::storage::schema::history::review::Batch),
     Replace(Box<SessionValues>),
     Undo,
     Exclude(bool),
@@ -93,7 +97,7 @@ pub(crate) struct Plan {
     pub(super) alias: Option<String>,
     pub(super) version: u64,
     pub(super) device: [u8; 16],
-    pub(super) change: Change,
+    pub(crate) change: Change,
     pub(super) reason: Option<String>,
 }
 pub(crate) struct Preview {
@@ -112,6 +116,9 @@ pub(crate) struct Impact {
     pub pending: usize,
     pub provisional: i64,
     pub unallocated: i64,
+    pub conflict: i64,
+    pub games: Vec<i64>,
+    pub counts: [usize; 6],
     pub days: BTreeMap<LocalDate, i64>,
 }
 
@@ -220,7 +227,16 @@ impl View {
     ) -> Result<Impact, Invalid> {
         let totals =
             totals::calculate(&self.rows, &Default::default()).map_err(|_| Invalid::Input)?;
-        let daily = days::allocate(&totals, calendar)
+        let mut projected = calendar.clone();
+        for record in &self.rows {
+            let row = &record.row;
+            if let Some(parts) = self.archive.segments.get(&(row.id, row.revision)) {
+                projected
+                    .include(row.id, parts)
+                    .map_err(|_| Invalid::Conflict)?;
+            }
+        }
+        let daily = days::allocate(&totals, &projected)
             .map_err(|_| Invalid::Input)?
             .global;
         let mut pending = self
@@ -252,7 +268,40 @@ impl View {
             .iter()
             .position(|a| *a == app)
             .ok_or(Invalid::NotEditable)?;
+        let mut counts = [0; 6]; // formal, estimated, eligible, manual, provisional, excluded
+        for r in &self.rows {
+            let code = crate::storage::schema::history::review::eligibility(
+                &r.row.values,
+                r.row.presentation.excluded,
+            );
+            if code == "excluded" {
+                counts[5] += 1;
+            } else if code == "formal" {
+                counts[0] += 1;
+            } else {
+                if matches!(r.time, TimeValue::Estimated(_)) {
+                    counts[1] += 1;
+                }
+                counts[if code == "ready" { 2 } else { 3 }] += 1;
+            }
+        }
+        for s in &self.report.sessions[self.rows.len()..] {
+            counts[if self.report.games[s.game].excluded {
+                5
+            } else if matches!(s.time, Time::Open(OpenValue::Provisional(_))) {
+                4
+            } else {
+                3
+            }] += 1;
+        }
         Ok(Impact {
+            conflict: daily.conflict_micros,
+            counts,
+            games: self
+                .apps
+                .iter()
+                .map(|a| totals.apps.get(a).map_or(0, |t| t.micros))
+                .collect(),
             values: index.map(|i| self.rows[i].row.values.clone()),
             duration: index.and_then(|i| totals.details[i].whole.map(|span| span.micros())),
             game_excluded: self.report.games[game].excluded,
@@ -386,6 +435,11 @@ impl View {
             }
             _ => {
                 let r = &mut self.rows[index.ok_or(Invalid::NotEditable)?];
+                match change {
+                    Change::Undo => r.row.revision -= 1,
+                    Change::Replace(_) | Change::Decide(_, Decision::Accept) => r.row.revision += 1,
+                    _ => {}
+                }
                 r.row.values = projected.ok_or(Invalid::Input)?;
                 r.time = snapshot::classify_values(&r.row.values);
             }

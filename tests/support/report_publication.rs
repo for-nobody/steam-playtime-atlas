@@ -310,7 +310,7 @@ fn m7h_08_rebuild() -> io::Result<()> {
     let db = c.db.test_connection();
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
         .unwrap();
-    db.execute_batch("PRAGMA user_version=2").unwrap();
+    db.execute_batch("PRAGMA user_version=3").unwrap();
     assert_eq!(c.submit(true).err(), Some(Issue::Data));
     assert_eq!(prior, c.contents());
     Ok(())

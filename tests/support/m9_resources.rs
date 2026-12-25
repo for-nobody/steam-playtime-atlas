@@ -25,7 +25,9 @@ fn bounded(cmd: &mut Command, seconds: u64) -> io::Result<std::process::Output> 
             status => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(status.err().unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
+                return Err(status
+                    .err()
+                    .unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
             }
         }
     }

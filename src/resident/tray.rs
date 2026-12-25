@@ -3,6 +3,7 @@ use super::scheduler::request_id;
 use super::{Action, Backend, Control, Coverage, Issue, Phase, Snapshot, Wake, Worker};
 use crate::collection::local_path::LocalDirectory;
 use crate::lifecycle::data_directory;
+use crate::storage::schema::locale::{preference, text, windows};
 use crate::timing::clock::civil_clock;
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -31,6 +32,8 @@ const REPAIR_AUTOSTART: usize = 9;
 const VIEW: usize = 10;
 const REBUILD: usize = 11;
 const PENDING: usize = 12;
+const REVIEW: usize = 15;
+const LANGUAGE: usize = 20;
 const EDIT: usize = 13;
 const CLOSE_EDITORS: usize = 14;
 const SEPARATOR: u32 = 0x800;
@@ -95,6 +98,7 @@ pub(crate) fn run(parent: &Path, owner: &Owner<'_>, backend: impl Backend) -> Re
         icon: original.0,
         control: control.clone(),
         folder: data_directory(parent),
+        language: Cell::new(windows(preference(parent))),
         taskbar_created: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
         added: Cell::new(false),
         menu_open: Cell::new(false),
@@ -209,6 +213,7 @@ struct Ui {
     icon: Handle,
     control: Control,
     folder: PathBuf,
+    language: Cell<usize>,
     taskbar_created: u32,
     added: Cell<bool>,
     menu_open: Cell<bool>,
@@ -239,7 +244,7 @@ impl Ui {
             .tip
             .iter_mut()
             .take(127)
-            .zip(status(self.control.snapshot()).encode_utf16())
+            .zip(status_in(self.control.snapshot(), self.language.get()).encode_utf16())
         {
             *slot = unit;
         }
@@ -321,8 +326,11 @@ impl Ui {
 
     fn build_menu(&self) -> Result<Menu, Issue> {
         let snapshot = self.control.snapshot();
+        let pref = self.folder.parent().map_or(0, preference);
+        self.language.set(windows(pref));
+        let msg = |key| text(self.language.get(), key);
         let menu = Menu::new()?;
-        menu.item(GRAYED, 0, status(snapshot))?;
+        menu.item(GRAYED, 0, status_in(snapshot, self.language.get()))?;
         if let Some(commit) = snapshot.last_complete
             && let Ok(clock) = civil_clock(commit.utc_micros)
         {
@@ -331,18 +339,31 @@ impl Ui {
                 GRAYED,
                 0,
                 &format!(
-                    "最近成功：{:04}-{:02}-{:02} {:02}:{:02} UTC",
-                    t.year, t.month, t.day, t.hour, t.minute
+                    "{}  {:04}-{:02}-{:02} {:02}:{:02} UTC",
+                    msg("tray.last"),
+                    t.year,
+                    t.month,
+                    t.day,
+                    t.hour,
+                    t.minute
                 ),
             )?;
         }
         let counts = snapshot.pending.map_or_else(
-            || "待核对数量未知".into(),
+            || msg("tray.unknown").into(),
             |counts| {
-                format!(
-                    "未闭合 {}  缺失或冲突 {}  来源待审 {}  建议 {}",
-                    counts.open, counts.unresolved, counts.source_reviews, counts.suggestions
-                )
+                ["{a}", "{b}", "{c}", "{d}", "{e}"]
+                    .into_iter()
+                    .zip([
+                        counts.open,
+                        counts.estimates,
+                        counts.unresolved,
+                        counts.source_reviews,
+                        counts.suggestions,
+                    ])
+                    .fold(msg("tray.counts").to_owned(), |s, (k, v)| {
+                        s.replace(k, &v.to_string())
+                    })
             },
         );
         menu.item(GRAYED, 0, &counts)?;
@@ -351,10 +372,10 @@ impl Ui {
                 GRAYED,
                 0,
                 match error {
-                    Issue::Browser => "浏览器启动失败 · 请重试",
-                    Issue::Busy => "本机编辑繁忙，请稍后重试",
-                    Issue::ReportData => "报告读库失败 · 快照可能滞后",
-                    _ => "报告未刷新 · 快照可能滞后，请仅重建",
+                    Issue::Browser => msg("tray.browser"),
+                    Issue::Busy => msg("tray.busy"),
+                    Issue::ReportData => msg("tray.data"),
+                    _ => msg("tray.failed"),
                 },
             )?;
         }
@@ -363,11 +384,12 @@ impl Ui {
         } else {
             GRAYED
         };
-        menu.item(available, VIEW, "查看离线报告")?;
-        menu.item(available, PENDING, "查看待确认场次")?;
-        menu.item(available, REBUILD, "仅重建离线报告")?;
-        menu.item(available, EDIT, "打开本机编辑")?;
-        menu.item(0, CLOSE_EDITORS, "结束全部编辑")?;
+        menu.item(available, VIEW, msg("tray.view"))?;
+        menu.item(available, PENDING, msg("tray.pending"))?;
+        menu.item(available, REBUILD, msg("tray.rebuild"))?;
+        menu.item(available, REVIEW, msg("tray.review"))?;
+        menu.item(available, EDIT, msg("tray.edit"))?;
+        menu.item(0, CLOSE_EDITORS, msg("tray.close"))?;
         menu.item(SEPARATOR, 0, "")?;
         menu.item(
             if snapshot.phase == Phase::Ready {
@@ -376,10 +398,10 @@ impl Ui {
                 GRAYED
             },
             SYNC,
-            "立即同步",
+            msg("tray.sync"),
         )?;
         match snapshot.phase {
-            Phase::Paused => menu.item(0, RESUME, "继续并补读仍保留的日志")?,
+            Phase::Paused => menu.item(0, RESUME, msg("tray.resume"))?,
             _ => menu.item(
                 if snapshot.phase == Phase::Ready {
                     0
@@ -387,10 +409,10 @@ impl Ui {
                     GRAYED
                 },
                 PAUSE,
-                "暂停实时采集",
+                msg("tray.pause"),
             )?,
         }
-        menu.item(0, FOLDER, "打开数据目录")?;
+        menu.item(0, FOLDER, msg("tray.folder"))?;
         let settings = Menu::new()?;
         let prefs = snapshot.settings.unwrap_or_default();
         let item = |on| {
@@ -402,26 +424,40 @@ impl Ui {
                 0
             }
         };
-        settings.item(item(prefs.prefer_tray), PREFER_TRAY, "无参数时默认常驻")?;
-        settings.item(item(prefs.launch_at_login), AUTOSTART, "登录时启动")?;
+        settings.item(item(prefs.prefer_tray), PREFER_TRAY, msg("tray.resident"))?;
+        settings.item(item(prefs.launch_at_login), AUTOSTART, msg("tray.login"))?;
         if prefs.launch_at_login && !prefs.registration_matches {
-            settings.item(0, REPAIR_AUTOSTART, "修复登录启动登记")?;
+            settings.item(0, REPAIR_AUTOSTART, msg("tray.repair"))?;
         }
         if prefs.registration_matches && prefs.startup_allowed != Some(true) {
             settings.item(
                 GRAYED,
                 0,
                 if prefs.startup_allowed == Some(false) {
-                    "由 Windows 禁用，请在系统设置中核对"
+                    msg("tray.disabled")
                 } else {
-                    "Windows 启用状态未知"
+                    msg("tray.unknownLogin")
                 },
             )?;
         }
-        menu.submenu(settings, "设置")?;
-        menu.item(0, ABOUT, "关于")?;
+        let languages = Menu::new()?;
+        for (i, label) in [
+            msg("settings.system"),
+            "简体中文",
+            "繁體中文",
+            "English",
+            "日本語",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            languages.item(item(i == usize::from(pref)), LANGUAGE + i, label)?;
+        }
+        settings.submenu(languages, msg("settings.language"))?;
+        menu.submenu(settings, msg("tray.settings"))?;
+        menu.item(0, ABOUT, msg("tray.about"))?;
         menu.item(SEPARATOR, 0, "")?;
-        menu.item(0, EXIT, "安全退出")?;
+        menu.item(0, EXIT, msg("tray.exit"))?;
         Ok(menu)
     }
 
@@ -434,7 +470,11 @@ impl Ui {
                 return;
             }
             (Phase::Stopping | Phase::Stopped, _) => return,
+            (Phase::Ready | Phase::Paused, n) if (LANGUAGE..LANGUAGE + 5).contains(&n) => {
+                Action::Language((n - LANGUAGE) as u8)
+            }
             (Phase::Ready, SYNC) => Action::Refresh,
+            (Phase::Ready | Phase::Paused, REVIEW) => Action::ReviewHistory,
             (Phase::Ready | Phase::Paused, VIEW | PENDING) => Action::View(command == PENDING),
             (Phase::Ready | Phase::Paused, REBUILD) => Action::Rebuild,
             (Phase::Ready | Phase::Paused, EDIT) => Action::OpenEditor,
@@ -462,12 +502,12 @@ impl Ui {
                 return;
             }
             (_, ABOUT) => {
-                let text = concat!("PlaytimeAtlas ", env!("CARGO_PKG_VERSION"));
+                let version = concat!("PlaytimeAtlas ", env!("CARGO_PKG_VERSION"));
                 unsafe {
                     MessageBoxW(
                         self.window,
-                        wide(text).as_ptr(),
-                        wide("关于").as_ptr(),
+                        wide(version).as_ptr(),
+                        wide(text(self.language.get(), "tray.about")).as_ptr(),
                         0x40,
                     )
                 };
@@ -512,28 +552,29 @@ pub(super) fn open_uri(uri: &str) -> bool {
             > 32
     }
 }
-pub(crate) fn status(snapshot: Snapshot) -> &'static str {
+pub(crate) fn status_in(snapshot: Snapshot, language: usize) -> &'static str {
+    let msg = |key| text(language, key);
     match (
         snapshot.phase,
         snapshot.busy,
         snapshot.coverage,
         snapshot.error,
     ) {
-        (Phase::Stopping | Phase::Stopped, ..) => "PlaytimeAtlas · 正在退出",
-        (Phase::Starting, ..) => "PlaytimeAtlas · 正在启动",
-        (Phase::Pausing, ..) => "PlaytimeAtlas · 正在暂停",
-        (Phase::Paused, ..) => "PlaytimeAtlas · 已暂停，继续时补读",
-        (Phase::Resuming, ..) => "PlaytimeAtlas · 正在继续",
-        (_, true, ..) => "PlaytimeAtlas · 正在同步",
-        (_, _, Coverage::Unavailable, _) => "PlaytimeAtlas · 暂无来源，等待重试",
-        (_, _, _, Some(Issue::Key)) => "PlaytimeAtlas · 数据库或密钥不可用",
-        (_, _, _, Some(Issue::Busy)) => "PlaytimeAtlas · 数据库忙",
-        (_, _, _, Some(Issue::DiskFull)) => "PlaytimeAtlas · 空间不足",
-        (_, _, _, Some(Issue::RecoveryRequired)) => "PlaytimeAtlas · 提交或恢复状态待核对",
-        (_, _, _, Some(_)) => "PlaytimeAtlas · 同步或设置失败",
-        (_, _, Coverage::Partial, _) => "PlaytimeAtlas · 覆盖不完整",
-        (_, _, Coverage::Complete, _) if snapshot.listening => "PlaytimeAtlas · 监听正常",
-        _ => "PlaytimeAtlas · 等待核对",
+        (Phase::Stopping | Phase::Stopped, ..) => msg("tray.stopping"),
+        (Phase::Starting, ..) => msg("tray.starting"),
+        (Phase::Pausing, ..) => msg("tray.pausing"),
+        (Phase::Paused, ..) => msg("tray.paused"),
+        (Phase::Resuming, ..) => msg("tray.resuming"),
+        (_, true, ..) => msg("tray.syncing"),
+        (_, _, Coverage::Unavailable, _) => msg("tray.noSource"),
+        (_, _, _, Some(Issue::Key)) => msg("tray.key"),
+        (_, _, _, Some(Issue::Busy)) => msg("tray.dbBusy"),
+        (_, _, _, Some(Issue::DiskFull)) => msg("tray.space"),
+        (_, _, _, Some(Issue::RecoveryRequired)) => msg("tray.recovery"),
+        (_, _, _, Some(_)) => msg("tray.error"),
+        (_, _, Coverage::Partial, _) => msg("tray.partial"),
+        (_, _, Coverage::Complete, _) if snapshot.listening => msg("tray.healthy"),
+        _ => msg("tray.waiting"),
     }
 }
 
@@ -640,6 +681,7 @@ pub(crate) fn verify_menu(control: Control, count: usize) -> Result<(u32, u32), 
         icon: null_mut(),
         control,
         folder: PathBuf::new(),
+        language: Cell::new(0),
         taskbar_created: 0,
         added: Cell::new(false),
         menu_open: Cell::new(false),

@@ -127,7 +127,7 @@ fn m3c_01_new_database_has_a_stable_identity_without_reseeding() -> io::Result<(
     );
     let db = store.test_connection();
     assert_eq!(scalar(db, "PRAGMA main.application_id"), 0x5350_4154);
-    assert_eq!(scalar(db, "PRAGMA main.user_version"), 1);
+    assert_eq!(scalar(db, "PRAGMA main.user_version"), 2);
     assert_eq!(
         scalar(
             db,
@@ -204,7 +204,7 @@ fn m3c_02_incompatible_and_interrupted_stores_remain_untouched() -> io::Result<(
             StoreIssue::UnsupportedSchemaVersion,
         ),
         (
-            "PRAGMA user_version=2",
+            "PRAGMA user_version=3",
             StoreIssue::UnsupportedSchemaVersion,
         ),
         (
@@ -607,6 +607,11 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
             "app_policy_history",
             "app_id version request_id before_excluded after_excluded modified_utc_micros reason",
         ),
+        ("calendar_segments", "value_id starts ends minutes"),
+        (
+            "display_settings",
+            "singleton locale guide boundary blur opacity",
+        ),
         ("games", "app_id known_name name_source alias"),
         (
             "open_processes",
@@ -624,6 +629,11 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
             "recovery_suggestions",
             "suggestion_id session_id basis_revision_no candidate_value rule_version evidence_key",
         ),
+        (
+            "review_batches",
+            "batch_no root_id digest action reverses result_version members modified",
+        ),
+        ("review_members", "batch_no session_id revision_no basis"),
         (
             "revisions",
             "session_id revision_no parent_no request_id operation before_value after_value modified_utc_micros reason",
@@ -653,6 +663,7 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
             "time_points",
             "point_id local_date local_micros utc_micros offset_minutes zone_kind zone_name daylight precision source",
         ),
+        ("wallpaper", "singleton image"),
         (
             "write_requests",
             "request_id request_kind content_digest result_data_version",
@@ -718,7 +729,7 @@ fn m3c_07_persisted_field_inventory_excludes_source_data() -> io::Result<()> {
     assert_eq!(scalar(db, "SELECT count(*) FROM sqlite_temp_schema"), 0);
     assert_eq!(scalar(db, "SELECT count(*) FROM sessions"), 1);
     println!(
-        "M3C-07 tables=15 fields={fields} source_marker_matches=0 hidden_columns=0 temp_objects=0"
+        "M3C-07 tables=20 fields={fields} source_marker_matches=0 hidden_columns=0 temp_objects=0"
     );
     Ok(())
 }

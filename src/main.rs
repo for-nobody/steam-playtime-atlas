@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use steam_playtime_atlas::lifecycle::launch_product;
 
@@ -17,6 +17,17 @@ fn main() -> ExitCode {
     }
     if !response.stderr.is_empty() {
         let _ = io::stderr().lock().write_all(response.stderr.as_bytes());
+        if io::stderr().is_terminal() {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "{}",
+                steam_playtime_atlas::cli_message(if response.exit_code == 2 {
+                    "cli.invalid"
+                } else {
+                    "cli.error"
+                })
+            );
+        }
     }
     ExitCode::from(response.exit_code)
 }

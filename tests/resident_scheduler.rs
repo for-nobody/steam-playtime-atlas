@@ -129,6 +129,6 @@ fn limits_yield_to_control_and_sleep_until_the_half_line_changes() -> io::Result
     wait(|| control.snapshot().phase == Phase::Stopped);
     assert_eq!(worker.join(), Ok(()));
     let store = Store::open_read_only(&parent).unwrap();
-    assert_eq!(store.resident_counts().unwrap().1, [0; 4]);
+    assert_eq!(store.resident_counts().unwrap().1, [0; 5]);
     Ok(())
 }

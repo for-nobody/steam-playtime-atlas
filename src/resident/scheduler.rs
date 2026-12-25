@@ -74,6 +74,10 @@ pub(crate) struct WindowsBackend {
     totals_version: Option<i64>,
     editor: Option<crate::report::server::Server>,
     #[cfg(test)]
+    pub(crate) fail_bind: bool,
+    #[cfg(test)]
+    pub(crate) rounds: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    #[cfg(test)]
     pub(crate) launch: Option<std::sync::mpsc::Sender<String>>,
     editor_epoch: u64,
     editor_clock: Option<ClockSample>,
@@ -113,6 +117,10 @@ impl WindowsBackend {
             totals_version: None,
             editor: None,
             #[cfg(test)]
+            fail_bind: false,
+            #[cfg(test)]
+            rounds: None,
+            #[cfg(test)]
             launch: None,
             editor_epoch: 0,
             editor_clock: None,
@@ -141,6 +149,18 @@ impl WindowsBackend {
         control: &super::Control,
         launch: impl FnOnce(&str) -> bool,
     ) -> Result<(), Issue> {
+        self.open_scoped(control, None, launch)
+    }
+    fn open_scoped(
+        &mut self,
+        control: &super::Control,
+        scope: Option<crate::storage::schema::preferences::Guide>,
+        launch: impl FnOnce(&str) -> bool,
+    ) -> Result<(), Issue> {
+        #[cfg(test)]
+        if self.fail_bind {
+            return Err(Issue::Busy);
+        }
         let generation = control.state().editor_generation;
         drop(Store::open_write(&self.parent).map_err(|e| match e {
             StoreIssue::Busy | StoreIssue::CommitBusy => Issue::Busy,
@@ -156,6 +176,9 @@ impl WindowsBackend {
             url
         };
         let server = self.editor.as_ref().unwrap();
+        if let Some(scope) = scope {
+            server.restrict(&url, scope).map_err(|_| Issue::Busy)?;
+        }
         {
             let mut state = control.state();
             if state.editor_generation != generation
@@ -271,12 +294,13 @@ impl WindowsBackend {
             return Ok(());
         }
         let store = Store::open_read_only(&self.parent).map_err(store_issue)?;
-        let (actual, [open, unresolved, source_reviews, suggestions]) =
+        let (actual, [open, unresolved, source_reviews, suggestions, estimates]) =
             store.resident_counts().map_err(store_issue)?;
         self.totals_version = Some(actual);
         self.report.pending = Some(Counts {
             open,
             unresolved,
+            estimates,
             source_reviews,
             suggestions,
         });
@@ -340,6 +364,10 @@ impl Backend for WindowsBackend {
     }
 
     fn sync(&mut self, wake: Wake, cancel: &Cancel) -> Report {
+        #[cfg(test)]
+        if let Some(counter) = &self.rounds {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         self.editor_epoch = self.editor_epoch.wrapping_add(1);
         if cancel.requested() {
             return self.failed(Issue::Cancelled, None);
@@ -531,6 +559,11 @@ impl Backend for WindowsBackend {
 
     fn publish(&mut self, action: Action, cancel: &Cancel) -> Result<(), Issue> {
         use crate::report::{Evidence, Request, publish};
+        if let Action::Language(locale) = action {
+            Store::open_write(&self.parent)
+                .and_then(|mut w| w.language(locale))
+                .map_err(store_issue)?;
+        }
         let Some(publisher) = self.publisher.as_mut() else {
             return Ok(());
         };
@@ -585,6 +618,44 @@ impl Backend for WindowsBackend {
             super::tray::open_report(&self.parent, pending)?;
         }
         Ok(())
+    }
+
+    fn reviewing(&self) -> bool {
+        self.editor.as_ref().is_some_and(|s| s.reviewing())
+    }
+    fn open_review(&mut self, control: &super::Control, automatic: bool) -> Result<(), Issue> {
+        let scope = Store::open_write(&self.parent)
+            .and_then(|mut w| w.guide_target(automatic))
+            .map_err(store_issue)?;
+        #[cfg(test)]
+        let target = self.launch.clone();
+        let open = |uri: &str| {
+            #[cfg(test)]
+            {
+                target
+                    .as_ref()
+                    .is_some_and(|tx| tx.send(uri.into()).is_ok())
+            }
+            #[cfg(not(test))]
+            {
+                super::tray::open_uri(uri)
+            }
+        };
+        let fallback = if let Some(scope) = scope {
+            match self.open_scoped(control, Some(scope), open) {
+                Err(Issue::Busy) => true,
+                result => return result,
+            }
+        } else {
+            false
+        };
+        crate::report::publish::open_with(&self.parent, false, |uri| {
+            if fallback {
+                open(&format!("{uri}#readonly"))
+            } else {
+                open(uri)
+            }
+        })
     }
 
     fn open_editor(&mut self, control: &super::Control) -> Result<(), Issue> {

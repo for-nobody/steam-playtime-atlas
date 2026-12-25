@@ -33,6 +33,7 @@ impl PartialOrd for Context {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Period {
     pub(crate) span: Span,
     pub(crate) context: Context,
@@ -71,11 +72,48 @@ impl Period {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Calendar {
     /// Use this only when independent evidence covers every selected session in these periods.
     pub(crate) shared: Vec<Period>,
     pub(crate) sessions: BTreeMap<SessionId, Vec<Period>>,
+}
+
+impl Calendar {
+    // Merge coverage in UTC. A gap in one source never discards another source's evidence.
+    pub(crate) fn include(
+        &mut self,
+        id: SessionId,
+        segments: &[(i64, i64, i16)],
+    ) -> Result<(), DayIssue> {
+        let mut all = self.sessions.remove(&id).unwrap_or_default();
+        all.extend(self.shared.iter().cloned());
+        for &(a, b, m) in segments {
+            if a >= b || !(-1439..=1439).contains(&m) {
+                return Err(DayIssue::InvalidPeriod);
+            }
+            all.push(Period::fixed(
+                Span::new(a, b).ok_or(DayIssue::InvalidPeriod)?,
+                m,
+            ));
+        }
+        all.sort_by_key(|p| p.span.start);
+        let mut merged: Vec<Period> = vec![];
+        for p in all {
+            if let Some(last) = merged.last_mut() {
+                if p.span.start < last.span.end && p.context.minutes != last.context.minutes {
+                    return Err(DayIssue::InvalidPeriod);
+                }
+                if p.span.start <= last.span.end && p.context.minutes == last.context.minutes {
+                    last.span.end = last.span.end.max(p.span.end);
+                    continue;
+                }
+            }
+            merged.push(p);
+        }
+        self.sessions.insert(id, merged);
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,6 +163,16 @@ struct Delta<'a> {
 type Events<'a> = BTreeMap<i64, Vec<Delta<'a>>>;
 
 pub(crate) fn allocate(totals: &Totals<'_>, calendar: &Calendar) -> Result<Allocation, DayIssue> {
+    let mut merged;
+    let calendar = if !calendar.sessions.is_empty() && !calendar.shared.is_empty() {
+        merged = calendar.clone();
+        for &id in calendar.sessions.keys() {
+            merged.include(id, &[])?;
+        }
+        &merged
+    } else {
+        calendar
+    };
     let mut global = Events::new();
     let mut apps = BTreeMap::<AppIdentity, Events<'_>>::new();
     for entry in &totals.details {

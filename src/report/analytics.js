@@ -36,6 +36,14 @@ const Stats = (() => {
         if (prev<end) emit(prev,end,null,null);
     }
 
+    // Keep per-session gaps visible even when an overlapping game supplies
+    // a date for the global union. Only stored periods can draw a game lane.
+    function needsDates(s) {
+        if(!s.counted)return false;
+        const [a,b]=s.span.map(BigInt);
+        return b-a>s.periods.reduce((n,[start,end])=>n+BigInt(end)-BigInt(start),0n);
+    }
+
     function habits(days,bins,lastDay) {
         const weeks=new Set(), support=Array.from({length:12},()=>new Set());
         const hits=Array(12).fill(0);
@@ -167,6 +175,6 @@ const Stats = (() => {
             unknown,conflict,assigned,average:days.size?assigned/BigInt(days.size):null,
             ...habits(days,bins,lastDay===null?null:Math.min(to??lastDay,lastDay))};
     }
-    return {query,archive,minute,hour,day,dayAt,date,short,monday,current,localDay,split};
+    return {query,archive,minute,hour,day,dayAt,date,short,monday,current,localDay,split,needsDates};
 })();
 if (typeof module !== 'undefined') module.exports=Stats;

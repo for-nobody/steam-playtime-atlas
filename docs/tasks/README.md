@@ -2,6 +2,40 @@
 
 从仓库根目录执行。先读本文的当前里程碑、隐私和任务流程，再打开指定的任务卡。**每次按卡交付，逐项回填，符合归档条件后将原卡移入 `docs/tasks/complete_tasks/`。** 本页长期留在 `docs/tasks/`。
 
+## M10 · v1.1.0 历史记录确认与国际化
+
+**维护者最新指示（2026-12-25）**　M10G 暂缓执行，按专项授权归档。隐私审查通过后可将项目修改提交到 GitHub。正式重编译、打包、标签和发布均等待维护者另行决定。本条优先于下列任务包中的自动发布安排。
+
+**第 2 版**　首次双击 EXE 可在同一标签内直接确认。删除「外观／设置」的无关场次预览，保留概览统计。修复导航蓝条错位和背景恢复。[启动与背景专项](../design/M10/STARTUP_AND_BACKGROUND.md) 取代旧版手动换页流程。若已领取任务，保留既有实现和回填，先合并修改，再复验受影响项。
+
+**M10 的 7 张原卡均已归档，当前没有在办卡。** M10A–F 已完成，确认后的日期显示修复通过复测。M10G 暂缓执行（DEFERRED）。清单 36/41。验收 PASS 36、FAIL 0、BLOCKED 0、NOT_RUN 5。1.1.0 已交付本机测试候选，尚未发布。[候选指纹、回归与资源记录](../design/M10/CANDIDATE.md) · [四语指南](../design/M10/QUICKSTART.md)。M9 曾合并的 M10 仅指首发旧排期。本节启动 v1.0.0 之后的新功能里程碑，覆盖下方历史阶段关于后续编号和任务的安排。
+
+[产品要求与首次历史导入向导](../design/M10/README.md) · [历史、批量事务与分日](../design/M10/ENGINEERING.md) · [四语规范](../design/M10/I18N.md) · [验收手册](../design/M10/VALIDATION.md) · [构建与正式发布](../design/M10/RELEASE.md)
+
+| 卡号 | 原卡 | 前置交付 | 清单 | 验收组 | 状态 |
+| --- | --- | --- | ---: | ---: | --- |
+| M10A | [国际化基础与旧库升级](complete_tasks/M10A_I18N_AND_STORAGE.md) | M9 归档基线 | 5/5 | 5/5 | DONE |
+| M10B | [单场确认与估算筛选](complete_tasks/M10B_CONFIRM_ESTIMATES.md) | A | 5/5 | 5/5 | DONE |
+| M10C | [跨页批量确认与整批撤销](complete_tasks/M10C_BATCH_CONFIRM_AND_UNDO.md) | A、B | 5/5 | 5/5 | DONE |
+| M10D | [历史时区确认与日历分配](complete_tasks/M10D_HISTORICAL_CALENDAR.md) | B、C | 5/5 | 5/5 | DONE |
+| M10E | [单页向导、四语、外观与导航修复](complete_tasks/M10E_IMPORT_WIZARD_AND_LOCALES.md) | A–D | 11/11 | 11/11 | DONE |
+| M10F | [1.1.0 候选、回归与资源记录](complete_tasks/M10F_REGRESSION_AND_RESOURCES.md) | A–E | 5/5 | 5/5 | DONE |
+| M10G | [干净构建与 GitHub 正式发布](complete_tasks/M10G_BUILD_AND_RELEASE.md) | A–F 全部通过 | 0/5 | 0/5 | DEFERRED |
+
+### 维护者交接范围
+
+> 本次仅提交通过隐私审查的代码、测试、脚本和文档。保留现有 1.0.0 发布和历史验收记录。未收到恢复发布的明确指示前，保持 M10G 归档状态，不创建标签、草稿或 Release，不上传资产。
+
+### 执行和判定
+
+- 快照参考 `bae812101b762ae50bf50d85ff1b70b7de487846`，领取时登记实际 HEAD 和已有改动。先跑 `node scripts/m10-reference.cjs` 核对固定样例。此步骤只能校验样例和原有 JS 统计。A–E 可先做针对性测试，F 复核最终同版候选，G 才进入发布。
+- 简体中文、繁體中文、English、日本語均须完整支持。独立 HTML 只读。仅符合条件的首次交互允许启动范围受限的临时本机向导，完整编辑仍须主动开启。保留原始 V0 不变、追加修订及全局去重。编辑服务沿用 M8 的限定范围。参考词条和合成数据不包含产品运行时依赖。
+- E 卡 11 项实施和 11 组验收，其余每卡各 5 项和 5 组，保留原编号。子样例、语言、复测和回归次数另记。按下方流程同步本节计数、当前卡和链接。必须以对应环境的实际结果回填，未运行不得写 PASS。
+- 沿用 M9 的 Windows 11 x64 本机、自动化合成输入、无头浏览器与短时资源记录范围。本轮不要求 VM、独立系统级网络监测、真实用户桌面和长时间负载。M6 的 9 项、M7 的 13 项、M8 的 1 项和另列 T30 保持历史状态。发现实际缺陷先修复，不能以旧阻塞为由忽略。
+- 本轮止于本机候选。若维护者以后要求进入 M10G，先核对前置条件和实际权限。缺失 Windows、远端身份或工具时记录相应 BLOCKED，禁止假造回执。任务包附 [界面补丁](../design/M10/dashboard-ui.patch)。按专项第 5 节在 A 改动界面前检查并合并。若已存在 M10 改动，按差异移植。E 和 F 验收时须覆盖最终实现。
+
+---
+
 ## M9 已结束 · 首次正式发布
 
 **2026-12-25，3 张原卡全部完成并归档，当前没有在办卡。** [GitHub v1.0.0 正式版](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.0.0) 已发布并核对 Latest。标签指向 [`7351f69`](https://github.com/for-nobody/steam-playtime-atlas/commit/7351f69952139b02427c5d8c472f5946856cd43f)，发布后的报告单独提交。[Windows 11 x64 ZIP](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SteamPlaytimeAtlas-v1.0.0-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SHA256SUMS.txt)
@@ -435,7 +469,7 @@ cargo test --locked --offline --all-targets
 
 ## 归档和重新打开
 
-本节为常规流程。M6、M7 和 M8 分别获得了负责人专项归档授权，阻塞卡归档后维持 BLOCKED。这些例外不延伸到后续里程碑。
+本节为常规流程。M6、M7 和 M8 分别获得了负责人专项归档授权，阻塞卡归档后维持 BLOCKED。维护者另行授权 M10G 以 DEFERRED（暂缓执行）归档，保留 5 项 NOT_RUN，恢复执行时移回原卡。以上例外仅对相应卡片有效。
 
 - `docs/tasks/` 存放本页与活动卡。`docs/tasks/complete_tasks/` 存放已完成的原卡，保留已有归档及目录占位文件。保持文件名、卡号、矩阵编号及历次回填不变。用仓库根相对路径在卡内指向其他文件，避免移动后相对链接失效。
 - 下例在仓库根用 PowerShell 归档活动卡。把示例名称替换为本卡原文件名，确认原卡已写完并符合收尾条件。目标已存在时先核对，禁止强制覆盖或再建一份副本。

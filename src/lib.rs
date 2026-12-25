@@ -39,6 +39,7 @@ pub enum Mode {
     Report,
     Verify,
     Version,
+    Help,
 }
 
 impl Mode {
@@ -66,6 +67,7 @@ pub fn parse_mode(args: impl IntoIterator<Item = OsString>) -> Result<Mode, Inva
         Some("--dashboard") => Ok(Mode::Dashboard),
         Some("--report") => Ok(Mode::Report),
         Some("--verify") => Ok(Mode::Verify),
+        Some("--help") => Ok(Mode::Help),
         Some("--version") => Ok(Mode::Version),
         _ => Err(InvalidArgument),
     }
@@ -124,6 +126,21 @@ fn execution_response(result: Result<(), ExecutionError>) -> Response {
     }
 }
 
+pub fn cli_message(key: &str) -> &'static str {
+    #[cfg(windows)]
+    {
+        use storage::schema::locale;
+        let lang = std::env::var_os("LOCALAPPDATA")
+            .filter(|s| !s.is_empty())
+            .map_or(0, |s| locale::preference(std::path::Path::new(&s)));
+        locale::text(locale::windows(lang), key)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = key;
+        "PlaytimeAtlas requires Windows.\n"
+    }
+}
 fn dispatch_response(
     args: impl IntoIterator<Item = OsString>,
     prefer_tray: bool,
@@ -131,6 +148,7 @@ fn dispatch_response(
 ) -> Response {
     let mode = match parse_mode(args) {
         Err(InvalidArgument) => return Response::error(2, "INVALID_ARGUMENT\n"),
+        Ok(Mode::Help) => return Response::success(cli_message("cli.help")),
         Ok(Mode::Version) => return Response::success(VERSION_LINE),
         Ok(Mode::DefaultLaunch) if prefer_tray => Mode::Tray,
         Ok(mode) => mode,

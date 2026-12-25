@@ -90,11 +90,13 @@ fn run_short(path: Option<&Path>, mode: Mode) -> Response {
         if mode == Mode::Dashboard {
             return resident::dashboard(root);
         }
-        resident::short(root, mode == Mode::Report, None)?;
         if mode.opens_offline_report() {
-            resident::tray::open_report(root, false)?;
+            return resident::foreground(
+                root,
+                resident::scheduler::WindowsBackend::new(root.to_owned(), None).with_reports(),
+            );
         }
-        Ok(())
+        resident::short(root, mode == Mode::Report, None)
     });
     match result {
         Ok(()) => Response::success(""),

@@ -1,0 +1,188 @@
+diff --git a/src/report/app.js b/src/report/app.js
+index a401d68..d3e8875 100644
+--- a/src/report/app.js
++++ b/src/report/app.js
+@@ -119,10 +119,19 @@ function problem(){
+     header.replaceChildren();footer.replaceChildren();
+     main.replaceChildren(box('card','快照不可用，请从本机重新生成。'));
+ }
++// Match the indicator's anchor in each layout. Positioning belongs to CSS,
++// so transient animation transforms cannot displace the final marker.
++function navAnchor(tab){
++    if(!tab)return null;
++    const r=tab.getBoundingClientRect();
++    return matchMedia('(min-width:1000px)').matches
++        ? {x:r.left,y:r.top+r.height/2}
++        : {x:r.left+r.width/2,y:r.bottom};
++}
+ function render(old=null,reverse=false) {
+     if(editor?.locked)return;
+     try {
+-        const lastMark=$('[aria-current=page]')?.getBoundingClientRect();
++        const lastMark=navAnchor($('nav .nav-item[aria-current=page]'));
+         const nav=el('nav','');
+         pages.forEach((p,i)=>{
+             const b=button([icon(appIcons[i]),span('',p)],()=>{if(ui.page!==i)go(i);},'nav-item',p);
+@@ -132,8 +141,10 @@ function render(old=null,reverse=false) {
+         const logo=span('logo',...Array.from({length:3},()=>el('i','')));
+         header.replaceChildren(box('brand',menu,logo,el('strong','','Playtime Atlas'),span('privacy',icon('eye'),editor?'本机编辑 · 私人记录':'私人快照 · 未加密')),nav);
+         if(lastMark && animated()){
+-            const tab=$('[aria-current=page]'), next=tab.getBoundingClientRect();
+-            tab.animate([{transform:'translate('+(lastMark.x-next.x)+'px,'+(lastMark.y-next.y)+'px)'},{transform:'translate(0,0)'}],{pseudoElement:'::after',duration:200,easing:'ease-out'});
++            const tab=nav.querySelector('.nav-item[aria-current=page]'),next=navAnchor(tab);
++            if(next&&(lastMark.x!==next.x||lastMark.y!==next.y)){
++                tab.animate([{transform:'translate('+(lastMark.x-next.x)+'px,'+(lastMark.y-next.y)+'px)'},{transform:'translate(0,0)'}],{pseudoElement:'::after',duration:200,easing:'ease-out'});
++            }
+         }
+         schedule();
+         const prev=button(icon('back'),back,'icon','后退');prev.disabled=!historyStack.length;
+@@ -818,6 +829,7 @@ function paint(){
+         canvas.getContext('2d').drawImage(photo,0,0);
+     }else waves(canvas,prefs.accent);
+     $('#wall').replaceChildren(canvas);
++    document.documentElement.classList.toggle('custom-wall',Boolean(photo));
+ }
+ const root=document.documentElement;
+ const animated=()=>prefs.motion&&!reduce.matches;
+@@ -886,14 +898,6 @@ function appearance(view,tools){
+         prefs={...defaults};photo?.close();photo=null;imageToken++;applyTheme();paint();render(capture());
+     };
+     tools.append(button('恢复默认值',reset,'field'));
+-    const pending=data.sessions.findIndex(s=>!s.counted);
+-    const id=pending<0?0:pending;
+-    if(data.sessions[id]){
+-        const s=data.sessions[id],q=Stats.archive(data,[s.game]);
+-        const preview=hero(data.games[s.game].name,q.ids.size?q.total:null,
+-            [q.candidates.size+' 场 · '+endpointText(current(s).start)+' · '+stateLabel(s)+'　',button('查看场次',()=>showRecords(s.game,id),'field')]);
+-        view.append(preview);
+-    }
+     function adjust(key,v){prefs[key]=v;applyTheme();}
+     function slider(key,name,min,max,unit){
+         const e=el('input','');e.type='range';e.min=min;e.max=max;e.value=prefs[key];
+diff --git a/src/report/style.css b/src/report/style.css
+index aedc4b2..97a85a4 100644
+--- a/src/report/style.css
++++ b/src/report/style.css
+@@ -53,7 +53,7 @@ nav{padding:5px 8px 8px;gap:4px}
+ .nav-item{font-size:14px;position:relative;padding:8px 12px;min-height:36px}
+ .nav-item:last-child{margin-left:auto}
+ [aria-current=page],button[aria-pressed=true]{background:var(--hover);font-weight:600}
+-[aria-current=page]::after{content:"";position:absolute;bottom:0;width:28px;height:3px;border-radius:4px;background:var(--accent);animation:mark .22s}
++.nav-item[aria-current=page]::after{content:"";position:absolute;inset:auto 0 0 0;margin:0 auto;width:28px;height:3px;border-radius:4px;background:var(--accent);pointer-events:none;animation:mark .18s}
+ @keyframes mark{from{transform:scaleX(.2)}}
+ main,footer{margin:auto;max-width:1220px;padding:12px 14px 0}
+ .heading{margin:2px 0 11px;flex-wrap:wrap;min-height:34px;gap:6px}
+@@ -81,7 +81,8 @@ details[open]>:not(summary){animation:appear .16s}
+  nav{flex-direction:column;align-items:stretch;gap:7px}
+  .nav-item{justify-content:flex-start}
+  .nav-item:last-child{margin:0}
+- [aria-current=page]::after{width:3px;height:18px;left:0}
++ .nav-item[aria-current=page]::after{inset:0 auto 0 0;margin:auto 0;width:3px;height:18px;animation-name:mark-vertical}
++ @keyframes mark-vertical{from{transform:scaleY(.2)}}
+  .collapsed .nav-item span,.collapsed .brand strong,.collapsed .logo{display:none}
+  .collapsed .brand{padding:5px}
+  .collapsed .privacy{font-size:10px;writing-mode:vertical-lr}
+@@ -304,6 +305,10 @@ details[open]>:not(summary){animation:appear .16s}
+ .protect .card:not(.hero){box-shadow:inset 0 0 0 2000px rgb(var(--surface)/.34),0 1px 6px #0001}
+ .protect :is(body,select,input,button){text-shadow:0 1px 2px var(--shade)}
+ .light .hero{color:white;text-shadow:0 1px 3px #20242b}
++.custom-wall .card.hero{background:rgb(var(--surface) / var(--panel));color:var(--fg);text-shadow:none}
++.custom-wall .hero .art{display:none}
++.custom-wall .hero :is(.row,.meta){color:var(--fg)}
++.custom-wall.protect .card.hero{box-shadow:inset 0 0 0 2000px rgb(var(--surface)/.34),0 1px 6px #0001}
+ .illuminated #light{background:radial-gradient(240px circle at var(--px) var(--py),rgb(255 255 255 / calc(.23 * var(--glow))),transparent)}
+ .lit:is(.card,.field,.nav-item){position:relative}
+ .lit:is(.card,.field,.nav-item):before{content:"";position:absolute;pointer-events:none;inset:-1px;z-index:2;border-radius:inherit;padding:1px;background:radial-gradient(135px circle at var(--x) var(--y),rgb(255 255 255/var(--shine)),transparent);mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+diff --git a/tests/report/browser.cjs b/tests/report/browser.cjs
+index cf00b20..447e5ec 100644
+--- a/tests/report/browser.cjs
++++ b/tests/report/browser.cjs
+@@ -43,6 +43,31 @@ const issues=[];
+         assert.equal(p.url(),url);
+         assert.equal(fs.readdirSync(copy).length,1);
+         const session=await context.newCDPSession(p);
++        // Read the rendered ::after box, not just the aria-current attribute.
++        async function checkMarker(){
++            const selector='nav .nav-item[aria-current=page]';
++            assert.equal(await p.locator(selector).count(),1);
++            await p.locator(selector).evaluate(async el=>{
++                await document.fonts.ready;
++                await new Promise(done=>requestAnimationFrame(done));
++                await Promise.allSettled(el.getAnimations({subtree:true}).map(a=>a.finished));
++            });
++            const {root}=await session.send('DOM.getDocument',{depth:0});
++            const {nodeId}=await session.send('DOM.querySelector',{nodeId:root.nodeId,selector});
++            const {node}=await session.send('DOM.describeNode',{nodeId,depth:1});
++            const marker=node.pseudoElements?.find(n=>n.pseudoType==='after');
++            assert.ok(marker,'missing active navigation indicator');
++            const box=async backendNodeId=>(await session.send('DOM.getBoxModel',{backendNodeId})).model.border;
++            const [tab,bar]=await Promise.all([box(node.backendNodeId),box(marker.backendNodeId)]);
++            const rail=await p.evaluate(()=>matchMedia('(min-width:1000px)').matches);
++            const axis=rail?1:0;
++            const center=q=>(q[axis]+q[axis+4])/2;
++            const error=Math.abs(center(tab)-center(bar));
++            assert.ok(error<=1,'indicator off center by '+error+' CSS px');
++            assert.ok(rail?Math.abs(tab[0]-bar[0])<=1:Math.abs(tab[5]-bar[5])<=1);
++            assert.ok(rail?bar[5]-bar[1]>bar[2]-bar[0]:bar[2]-bar[0]>bar[5]-bar[1]);
++            return error;
++        }
+         const freeze=await body();
+         await session.send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Shanghai'});
+         await session.send('Page.setWebLifecycleState',{state:'frozen'});
+@@ -51,11 +76,16 @@ const issues=[];
+         await session.send('Emulation.setTimezoneOverride',{timezoneId:'America/New_York'});
+         await p.reload();
+         assert.equal(await body(),freeze);
++        const offsets=[];
++        for(const width of [360,999,1000,1440]){
++            await size(width);offsets.push(await checkMarker());
++        }
+         await size(1280);await nav('折叠导航');
+         for(const label of ['活动日历','场次记录','外观','概览']){
+             await btn(label).first().focus();await p.keyboard.press('Enter');
+             assert.equal(await p.locator('h1').innerText(),label);
+             assert.equal(await p.locator('nav [aria-current]').getAttribute('aria-label'),label);
++            offsets.push(await checkMarker());
+         }
+         await p.keyboard.press('Escape');await has(/外观/);
+         await size(360);
+@@ -286,6 +316,8 @@ const issues=[];
+
+         await size(1024,860);await open();await nav('外观');
+         await shot('appearance');
++        assert.equal(await p.locator('main .hero').count(),0);
++        assert.equal(await btn('查看场次').count(),0);
+         assert.equal(await p.locator('.swatch').count(),4);
+         const lightMode=()=>p.locator('html.light').count();
+         await p.emulateMedia({colorScheme:'light',reducedMotion:'no-preference'});
+@@ -341,7 +373,17 @@ const issues=[];
+         const large=png(0);large.writeUInt32BE(50000,16);await upload(large);
+         assert.equal(await p.locator('#wall canvas').evaluate(e=>e.toDataURL()),prior);
+         for(const choice of ['extra','off','auto'])await drop('文字衬底',choice);
++        await nav('概览');
++        offsets.push(await checkMarker());
++        assert.equal(await p.locator('main .hero').count(),1);
++        assert.equal(await p.locator('main .hero .art').isVisible(),false);
++        assert.equal(await p.locator('main .hero').evaluate(e=>getComputedStyle(e).backgroundImage),'none');
++        await nav('外观');
++        assert.equal(await p.locator('main .hero').count(),0);
+         await nav('回到内置背景');
++        await nav('概览');
++        assert.equal(await p.locator('main .hero .art').isVisible(),true);
++        await nav('外观');
+         await p.getByRole('slider',{name:'鼠标白光'}).press('ArrowRight');assert.equal(await p.getByRole('slider',{name:'鼠标白光'}).inputValue(),'46');await p.getByRole('slider',{name:'鼠标白光'}).press('ArrowLeft');
+         await nav('深色');await nav('暮光紫');
+         await slide('背景模糊',12);await slide('面板不透明度',72);
+@@ -375,10 +417,12 @@ const issues=[];
+             await session.send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:width===503?1.5:width===377?2:1,mobile:false});
+             for(const name of ['概览','活动日历','场次记录','外观']){
+                 await nav(name);await widthOk();
++                offsets.push(await checkMarker());
+                 assert.equal(await p.locator('html').evaluate(e=>e.style.getPropertyValue('--base')),'#7944C6');
+                 if(width===1024||width===360)await shot('theme-'+width+'-'+name);
+             }
+         }
++        console.log('Navigation positions',offsets.length,'max CSS px',Math.max(...offsets));
+         await session.send('Emulation.clearDeviceMetricsOverride');
+         const touch=await b.newContext({offline:true,hasTouch:true,viewport:{width:360,height:820}});
+         const tp=await touch.newPage();

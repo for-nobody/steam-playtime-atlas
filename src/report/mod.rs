@@ -33,6 +33,8 @@ pub(crate) struct Request<'a> {
     pub page_size: u16,
 }
 pub(crate) struct Report {
+    pub locale: u8,
+    pub batches: Vec<BatchInfo>,
     pub format: u32,
     pub version: u64,
     pub generated: i64,
@@ -46,7 +48,14 @@ pub(crate) struct Report {
     pub games: Vec<Game>,
     pub sessions: Vec<Session>,
 }
+pub(crate) struct BatchInfo {
+    pub action: u8,
+    pub modified: i64,
+    pub reverses: Option<usize>,
+    pub members: Vec<(usize, i64, u8)>,
+}
 pub(crate) struct Game {
+    pub unverified: bool,
     pub name: String,
     pub excluded: bool,
 }
@@ -89,6 +98,8 @@ impl Report {
     ) -> usize {
         *keys.entry(app).or_insert_with(|| {
             let index = self.games.len();
+            let unverified = !matches!(app, AppIdentity::Steam(_))
+                && policy.name.as_ref().is_none_or(|v| v.trim().is_empty());
             let name = policy
                 .name
                 .filter(|s| !s.trim().is_empty())
@@ -98,6 +109,7 @@ impl Report {
                     AppIdentity::UnverifiedNegative(id) => format!("未认证 AppID {id}"),
                 });
             self.games.push(Game {
+                unverified,
                 name,
                 excluded: policy.excluded,
             });
@@ -111,6 +123,19 @@ fn periods(calendar: &Calendar, id: SessionId, time: Time) -> Result<Vec<(Span, 
         return Ok(result);
     };
     let mut previous = None;
+    let mut combined;
+    let calendar = if calendar.sessions.contains_key(&id) && !calendar.shared.is_empty() {
+        combined = Calendar {
+            shared: calendar.shared.clone(),
+            sessions: BTreeMap::from([(id, calendar.sessions[&id].clone())]),
+        };
+        combined
+            .include(id, &[])
+            .map_err(|_| StoreIssue::InvalidInput)?;
+        &combined
+    } else {
+        calendar
+    };
     for p in calendar.sessions.get(&id).unwrap_or(&calendar.shared) {
         if Span::new(p.span.start, p.span.end).is_none()
             || !(-1439..=1439).contains(&p.context.minutes)
@@ -172,6 +197,8 @@ fn read_view(
     });
     let [reviews, suggestions, count] = view.report_counts()?;
     let mut report = Report {
+        locale: view.display()?.locale,
+        batches: vec![],
         format: FORMAT,
         version,
         generated,
@@ -196,6 +223,9 @@ fn read_view(
         games: Vec::new(),
         sessions: Vec::new(),
     };
+    let archive = view.archive()?;
+    let mut indices = BTreeMap::new();
+    let mut projected = calendar.clone();
     let mut keys = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut after = None;
@@ -228,6 +258,12 @@ fn read_view(
             {
                 return Err(StoreIssue::InvalidMetadata);
             }
+            indices.insert(id, report.sessions.len());
+            if let Some(parts) = archive.segments.get(&(id, row.revision)) {
+                projected
+                    .include(id, parts)
+                    .map_err(|_| StoreIssue::InvalidMetadata)?;
+            }
             let record = snapshot::project(row);
             let counted = record.formal().is_some();
             let time = Time::Closed(record.time);
@@ -240,7 +276,7 @@ fn read_view(
                 time,
                 counted,
                 candidate: false,
-                periods: periods(calendar, id, time)?,
+                periods: periods(&projected, id, time)?,
             });
         }
         if changes.next().is_some() {
@@ -251,6 +287,28 @@ fn read_view(
             break;
         }
         between()?;
+    }
+    let groups: BTreeMap<_, _> = archive
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.number, i))
+        .collect();
+    for group in archive.groups {
+        let mut members = vec![];
+        for (id, rev, basis) in group.members {
+            members.push((
+                *indices.get(&id).ok_or(StoreIssue::InvalidMetadata)?,
+                rev,
+                basis,
+            ));
+        }
+        report.batches.push(BatchInfo {
+            action: group.action,
+            modified: group.modified,
+            reverses: group.reverses.and_then(|n| groups.get(&n).copied()),
+            members,
+        });
     }
     for (row, policy) in view.report_open()? {
         if !seen.insert(row.id) {

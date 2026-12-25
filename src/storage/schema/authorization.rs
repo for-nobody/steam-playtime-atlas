@@ -12,7 +12,12 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
             AuthAction::Select | AuthAction::Transaction { .. } => true,
             AuthAction::Read { table_name, .. } => matches!(
                 table_name,
-                "settings"
+                "display_settings"
+                    | "wallpaper"
+                    | "review_batches"
+                    | "review_members"
+                    | "calendar_segments"
+                    | "settings"
                     | "runtime_state"
                     | "games"
                     | "time_points"
@@ -32,7 +37,10 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
                 !read_only
                     && matches!(
                         table_name,
-                        "games"
+                        "review_batches"
+                            | "review_members"
+                            | "calendar_segments"
+                            | "games"
                             | "time_points"
                             | "session_values"
                             | "sessions"
@@ -58,6 +66,11 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
                             "runtime_state",
                             "data_version" | "cursor_version" | "generation"
                         ) | ("games", "alias" | "known_name" | "name_source")
+                            | (
+                                "display_settings",
+                                "locale" | "guide" | "boundary" | "blur" | "opacity"
+                            )
+                            | ("wallpaper", "image")
                             | ("settings", "prefer_tray" | "launch_at_login")
                             | (
                                 "open_sessions",
@@ -91,7 +104,8 @@ pub(super) fn install(db: &mut Connection, read_only: bool) -> rusqlite::Result<
             }
             AuthAction::Function { function_name } => matches!(
                 function_name,
-                "char"
+                "abs"
+                    | "char"
                     | "coalesce"
                     | "count"
                     | "date"

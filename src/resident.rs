@@ -97,6 +97,7 @@ pub struct Commit {
 pub struct Counts {
     pub open: usize,
     pub unresolved: usize,
+    pub estimates: usize,
     pub source_reviews: usize,
     pub suggestions: usize,
 }
@@ -148,6 +149,9 @@ impl Default for Snapshot {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Foreground,
+    ReviewHistory,
+    Language(u8),
     Refresh,
     Rebuild,
     OpenEditor,
@@ -239,6 +243,12 @@ pub trait Backend: Send + 'static {
         Err(Issue::Startup)
     }
     fn serve_editor(&mut self, _control: &Control) {}
+    fn open_review(&mut self, _control: &Control, _automatic: bool) -> Result<(), Issue> {
+        Err(Issue::Startup)
+    }
+    fn reviewing(&self) -> bool {
+        false
+    }
     fn settings(&mut self, _action: Action) -> (Option<Settings>, Result<(), Issue>) {
         (None, Err(Issue::Access))
     }
@@ -337,7 +347,10 @@ impl State {
         }
         let mut cancelled = Vec::new();
         self.commands.retain(|c| {
-            if c.action == Action::OpenEditor {
+            if matches!(
+                c.action,
+                Action::OpenEditor | Action::Foreground | Action::ReviewHistory
+            ) {
                 cancelled.push(*c);
                 false
             } else {
@@ -717,6 +730,23 @@ fn execute(
     cancel: &Cancel,
 ) -> Reply {
     match action {
+        Action::Foreground | Action::ReviewHistory => {
+            if backend.reviewing() {
+                return Reply::Unchanged;
+            }
+            if action == Action::Foreground && control.snapshot().phase == Phase::Ready {
+                let sync = execute(control, backend, Action::Refresh, cancel);
+                if !matches!(sync, Reply::Completed | Reply::Partial) {
+                    return sync;
+                }
+            }
+            if cancel.requested() {
+                return Reply::Failed(Issue::Cancelled);
+            }
+            backend
+                .open_review(control, action == Action::Foreground)
+                .map_or_else(Reply::Failed, |_| Reply::Completed)
+        }
         Action::OpenEditor => {
             let result = backend.open_editor(control);
             if let Err(error) = result {
@@ -724,7 +754,7 @@ fn execute(
             }
             result.map_or_else(Reply::Failed, |_| Reply::Completed)
         }
-        Action::Rebuild | Action::View(_) => {
+        Action::Language(_) | Action::Rebuild | Action::View(_) => {
             control.update(|s| s.snapshot.busy = true);
             let result = backend.publish(action, cancel);
             control.update(|s| {
@@ -955,15 +985,52 @@ pub(crate) fn run_dashboard(
     let _pipe = _owner.listen(control.clone()).map_err(|_| Issue::Busy)?;
     backend.open_editor(&control)?;
     control.update(|s| s.snapshot.phase = Phase::Ready);
+    serve_standalone(&control, &mut backend)
+}
+
+#[cfg(windows)]
+pub(crate) fn foreground(
+    parent: &std::path::Path,
+    mut backend: scheduler::WindowsBackend,
+) -> Result<(), Issue> {
+    use instance::{Claim, Request, Scope};
+    let scope = Scope::open(parent).map_err(|_| Issue::Access)?;
+    let owner = match scope.claim().map_err(|_| Issue::Busy)? {
+        Claim::Occupied => return forward(&scope, Request::Foreground, Request::ForegroundReceipt),
+        Claim::Owner(owner) => owner,
+    };
+    let control = Control::new(|| {});
+    let cancel = Cancel(AtomicBool::new(false));
+    backend.initialize(&cancel)?;
+    backend.monitor(control.notices(), &cancel)?;
+    control.update(|s| s.snapshot.phase = Phase::Ready);
+    let _pipe = owner.listen(control.clone()).map_err(|_| Issue::Busy)?;
+    let result = execute(&control, &mut backend, Action::Foreground, &cancel);
+    backend.pause();
+    control.state().notice = None;
+    match result {
+        Reply::Completed | Reply::Partial => serve_standalone(&control, &mut backend),
+        Reply::Failed(e) => Err(e),
+        _ => Err(Issue::Busy),
+    }
+}
+
+#[cfg(windows)]
+fn serve_standalone(
+    control: &Control,
+    backend: &mut scheduler::WindowsBackend,
+) -> Result<(), Issue> {
     while backend.editing() {
-        let Some((work, cancel)) = next(&control, None) else {
+        let Some((work, cancel)) = next(control, None) else {
             break;
         };
         match work {
-            Work::Editor => backend.serve_editor(&control),
+            Work::Editor => backend.serve_editor(control),
             Work::Command(command) => {
                 let reply = if command.action == Action::OpenEditor {
-                    execute(&control, &mut backend, command.action, &cancel)
+                    execute(control, backend, command.action, &cancel)
+                } else if command.action == Action::Foreground && backend.reviewing() {
+                    Reply::Unchanged
                 } else {
                     Reply::Busy
                 };
@@ -972,7 +1039,7 @@ pub(crate) fn run_dashboard(
                     s.finish(command, reply)
                 });
             }
-            Work::Sync(_) => unreachable!("no standalone watcher"),
+            Work::Sync(_) => continue, // ignore a late notification from the detached one-shot watcher
         }
     }
     control.update(|s| s.stop(None));

@@ -15,6 +15,8 @@ pub use steam_playtime_atlas::{lifecycle, resident};
 mod commit_worker;
 #[path = "support/edit_cases.rs"]
 mod edit_cases;
+#[path = "support/m10.rs"]
+mod m10;
 #[path = "../src/report/mod.rs"]
 mod report;
 #[path = "support/report_cases.rs"]

@@ -48,6 +48,27 @@ fn isolated_dirs() -> io::Result<(EmptyDir, EmptyDir)> {
 }
 
 #[test]
+fn help_is_read_only() -> io::Result<()> {
+    let (work, data) = isolated_dirs()?;
+    let out = run_cli(&work.0, &data.0, &["--help"])?;
+    assert!(out.status.success() && out.stderr.is_empty());
+    let help = String::from_utf8(out.stdout).unwrap();
+    for arg in [
+        "--once",
+        "--tray",
+        "--report",
+        "--dashboard",
+        "--verify",
+        "--help",
+        "--version",
+    ] {
+        assert!(help.contains(arg));
+    }
+    assert!(work.is_empty()? && data.is_empty()?);
+    Ok(())
+}
+
+#[test]
 fn version_exits_without_creating_files() -> io::Result<()> {
     let (work, user_data) = isolated_dirs()?;
     let expected = format!("PlaytimeAtlas {}\n", env!("CARGO_PKG_VERSION"));

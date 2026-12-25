@@ -13,6 +13,7 @@ use std::{
 fn driver(case: &str) -> io::Result<()> {
     let ui = case == "ui";
     let (mut fixture, mut db) = if ui { v01()? } else { basic()? };
+    db.language(1).unwrap();
     let parent = fixture.parent();
     let mut publisher = Publisher::default();
     let target = publisher

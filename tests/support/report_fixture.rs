@@ -36,6 +36,8 @@ pub(super) fn baseline() -> Report {
         utc_micros: cutoff,
     };
     let mut report = Report {
+        locale: 1,
+        batches: vec![],
         format: 1,
         version: 1,
         generated: cutoff + MINUTE,
@@ -49,6 +51,7 @@ pub(super) fn baseline() -> Report {
         games: ['A', 'B', 'C']
             .into_iter()
             .map(|c| report::Game {
+                unverified: false,
                 name: format!("XXGame {c}"),
                 excluded: false,
             })

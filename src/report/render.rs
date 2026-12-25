@@ -86,10 +86,35 @@ fn array<T>(rows: &[T], f: impl Fn(&T) -> String) -> String {
     out
 }
 pub(crate) fn payload(r: &Report) -> String {
+    let batches = array(&r.batches, |g| {
+        format!(
+            r#"{{"action":{},"modified":{},"reverses":{},"members":{}}}"#,
+            g.action,
+            decimal(g.modified),
+            maybe(g.reverses, |i| i.to_string()),
+            serde_json::to_string(&g.members).unwrap()
+        )
+    });
+    let locale = r.locale;
     let games = array(&r.games, |g| {
-        format!(r#"{{"name":{},"excluded":{}}}"#, quote(&g.name), g.excluded)
+        format!(
+            r#"{{"name":{},"excluded":{},"unverified":{}}}"#,
+            quote(&g.name),
+            g.excluded,
+            if g.unverified {
+                quote(g.name.split_whitespace().last().unwrap_or(""))
+            } else {
+                "null".into()
+            }
+        )
     });
     let sessions = array(&r.sessions, |s| {
+        let eligibility = s.versions.last().map_or("open", |v| {
+            crate::storage::schema::history::review::eligibility(
+                &v.values,
+                r.games[s.game].excluded,
+            )
+        });
         let versions = array(&s.versions, |v| values(&v.values, Some(v)));
         let open = maybe(s.open.as_ref(), |v| values(v, None));
         let periods = array(&s.periods, |(p, o)| {
@@ -99,7 +124,7 @@ pub(crate) fn payload(r: &Report) -> String {
             format!("[{},{}]", decimal(p.start), decimal(p.end))
         });
         format!(
-            r#"{{"game":{},"counted":{},"candidate":{},"state":"{}","span":{span},"periods":{periods},"versions":{versions},"open":{open}}}"#,
+            r#"{{"game":{},"eligibility":"{eligibility}","counted":{},"candidate":{},"state":"{}","span":{span},"periods":{periods},"versions":{versions},"open":{open}}}"#,
             s.game,
             s.counted,
             s.candidate,
@@ -107,7 +132,7 @@ pub(crate) fn payload(r: &Report) -> String {
         )
     });
     format!(
-        r#"{{"format":{},"version":"{}","generated":{},"cutoff":{},"offset":{},"coverage":"{:?}","committed":{},"complete":{},"reviews":{},"suggestions":{},"games":{games},"sessions":{sessions}}}"#,
+        r#"{{"format":{},"version":"{}","generated":{},"cutoff":{},"offset":{},"coverage":"{:?}","committed":{},"complete":{},"reviews":{},"suggestions":{},"locale":{locale},"batches":{batches},"games":{games},"sessions":{sessions}}}"#,
         r.format,
         r.version,
         decimal(r.generated),
@@ -128,8 +153,8 @@ pub(crate) fn document(data: &str) -> String {
         r#"<!doctype html><!--PlaytimeAtlas format-1--><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Playtime Atlas · 私人快照</title><style>{}</style></head>
-<body><div id="wall"></div><div id="light"></div><header></header><main tabindex="-1">快照不可用，请重新生成或使用支持现代 JavaScript 的浏览器。</main><footer></footer>
+<title>Playtime Atlas</title><style>{}</style></head>
+<body><div id="wall"></div><div id="light"></div><header></header><main tabindex="-1">请启用 JavaScript 或重新生成报告。請啟用 JavaScript 或重新產生報告。Enable JavaScript or regenerate this report. JavaScript を有効にするか、レポートを再生成してください。</main><footer></footer>
 <script id="snapshot" type="application/json">{}</script>
 <script>(()=>{{"use strict";
 {}
@@ -138,7 +163,18 @@ mount(null);
 }})();</script></body></html>"#,
         include_str!("style.css"),
         data,
-        include_str!("analytics.js"),
+        concat!(
+            "const Messages=",
+            include_str!("../messages.json"),
+            ";\n",
+            include_str!("i18n.js"),
+            "\n",
+            include_str!("analytics.js"),
+            "\n",
+            include_str!("review.js"),
+            "\n",
+            include_str!("background.js")
+        ),
         include_str!("app.js")
     )
 }

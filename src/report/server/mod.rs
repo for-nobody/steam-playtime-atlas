@@ -1,7 +1,9 @@
 //! Explicit, ephemeral editor. The socket side never sees a Store or a path.
 mod api;
 mod http;
+mod wallpaper;
 use super::edit::commit;
+use crate::storage::schema::preferences::Guide;
 use serde_json::{Value, json};
 use socket2::{Domain, Socket, Type};
 use std::{
@@ -63,6 +65,7 @@ const CONFLICT: Fault = Fault(409, "REVISION_CONFLICT");
 type Answer = Result<Value, Fault>;
 
 struct Grant {
+    restricted: bool,
     csrf: String,
     expires: u64,
     maximum: u64,
@@ -75,13 +78,13 @@ impl Grant {
 }
 #[derive(Default)]
 struct Access {
-    launches: HashMap<String, u64>,
+    launches: HashMap<String, (u64, Option<Guide>)>,
     tabs: HashMap<String, Grant>,
     stopped: bool,
 }
 impl Access {
     fn prune(&mut self, now: u64) {
-        self.launches.retain(|_, deadline| *deadline > now);
+        self.launches.retain(|_, (deadline, _)| *deadline > now);
         self.tabs.retain(|_, tab| tab.expires > now);
     }
     fn empty(&self) -> bool {
@@ -119,9 +122,7 @@ impl Shared {
     }
     fn exchange(&self, launch: &str) -> Answer {
         let mut g = self.access();
-        if g.launches.remove(launch).is_none() {
-            return Err(LOCKED);
-        }
+        let (_, scope) = g.launches.remove(launch).ok_or(LOCKED)?;
         let key = token()?;
         let csrf = token()?;
         let now = self.now();
@@ -131,7 +132,8 @@ impl Shared {
                 csrf: csrf.clone(),
                 expires: now + 600_000,
                 maximum: now + 3_600_000,
-                data: Default::default(),
+                restricted: scope.is_some(),
+                data: Arc::new(Mutex::new(api::Tab::new(scope))),
             },
         );
         Ok(json!({"token":key,"csrf":csrf,"remaining":600000}))
@@ -209,8 +211,19 @@ impl Server {
         }
         let launch = token()?;
         g.launches
-            .insert(launch.clone(), self.shared.now() + 60_000);
+            .insert(launch.clone(), (self.shared.now() + 60_000, None));
         Ok(format!("http://{}/#{launch}", self.shared.host))
+    }
+    pub(crate) fn reviewing(&self) -> bool {
+        let granted = self.shared.access();
+        granted.launches.values().any(|(_, g)| g.is_some())
+            || granted.tabs.values().any(|t| t.restricted)
+    }
+    pub(crate) fn restrict(&self, url: &str, scope: Guide) -> Result<(), Fault> {
+        let (_, token) = url.split_once('#').ok_or(LOCKED)?;
+        let mut access = self.shared.access();
+        access.launches.get_mut(token).ok_or(LOCKED)?.1 = Some(scope);
+        Ok(())
     }
     pub(crate) fn cancel_launch(&self, url: &str) {
         if let Some((_, fragment)) = url.split_once('#') {

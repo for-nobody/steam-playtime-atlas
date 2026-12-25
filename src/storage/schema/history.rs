@@ -4,6 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "review.rs"]
+pub(crate) mod review;
 pub(crate) use super::request::RequestId;
 pub(super) use actions::stage_suggestion;
 #[allow(unused_imports, reason = "Typed entry points for storage callers")]
@@ -285,6 +287,9 @@ impl Store {
             || matches!(operation, Operation::RestoreOriginal) && load_values(&tx, after)? == before
         {
             return Err(StoreIssue::NoChange);
+        }
+        if operation == Operation::SetExcluded && super::schema_version(&tx)? == 2 {
+            tx.execute("INSERT INTO calendar_segments SELECT ?1,starts,ends,minutes FROM calendar_segments WHERE value_id=?2",params![after,head.value])?;
         }
         let data_version = request.record(&tx)?;
         let revision = write_revision(

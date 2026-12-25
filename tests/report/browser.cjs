@@ -14,7 +14,7 @@ const issues=[];
     const b=await chromium.launch({channel:process.env.ATLAS_TEST_BROWSER||'chrome',headless:true,args:['--disable-background-networking','--disable-component-update','--disable-sync','--host-resolver-rules=MAP * ~NOTFOUND']});
     console.log('Browser',b.version());
     try{
-        const context=await b.newContext({offline:true,viewport:{width:754,height:904},colorScheme:'dark',reducedMotion:'reduce'});
+        const context=await b.newContext({locale:'zh-CN',offline:true,viewport:{width:754,height:904},colorScheme:'dark',reducedMotion:'reduce'});
         const p=await context.newPage();
         p.on('websocket',()=>issues.push('socket'));
         p.on('worker',()=>issues.push('worker'));
@@ -43,6 +43,7 @@ const issues=[];
         assert.equal(p.url(),url);
         assert.equal(fs.readdirSync(copy).length,1);
         const session=await context.newCDPSession(p);
+        const checkMarker=()=>require('./marker.cjs')(p,session);
         const freeze=await body();
         await session.send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Shanghai'});
         await session.send('Page.setWebLifecycleState',{state:'frozen'});
@@ -51,13 +52,18 @@ const issues=[];
         await session.send('Emulation.setTimezoneOverride',{timezoneId:'America/New_York'});
         await p.reload();
         assert.equal(await body(),freeze);
+        const offsets=[];
+        for(const width of [360,999,1000,1440]){
+            await size(width);offsets.push(await checkMarker());
+        }
         await size(1280);await nav('折叠导航');
-        for(const label of ['活动日历','场次记录','外观','概览']){
+        for(const label of ['活动日历','场次记录','设置','概览']){
             await btn(label).first().focus();await p.keyboard.press('Enter');
             assert.equal(await p.locator('h1').innerText(),label);
             assert.equal(await p.locator('nav [aria-current]').getAttribute('aria-label'),label);
+            offsets.push(await checkMarker());
         }
-        await p.keyboard.press('Escape');await has(/外观/);
+        await p.keyboard.press('Escape');await has(/设置/);
         await size(360);
         await widthOk();
         await p.getByText('如何修改',{exact:true}).click();
@@ -79,7 +85,7 @@ const issues=[];
         await p.getByText('日期与短场次').click();
         await p.getByLabel('起始日期').fill('2040-01-01');
         await has(/无匹配/);
-        await nav('外观');await nav('浅色');await nav('后退');
+        await nav('设置');await nav('浅色');await nav('后退');
         assert.equal(await p.getByLabel('起始日期').inputValue(),'2040-01-01');
         assert.ok(await p.locator('html.light').count());
         await open('open');await has(/暂计/);await has(/45 分/);
@@ -158,7 +164,7 @@ const issues=[];
             }
         });assert.equal(await p.locator('.rank-item').count(),24);
         assert.equal(await p.locator('.tiny').count(),21);
-        await nav('上一周');await has(/本周无可定位记录/);
+        await nav('上一周');await has(/所选周没有已分日的场次/);
         console.log('weekly, heat 365 + 366, route return x5, narrow and four synthetic states');
         await size(744,860);await open();await nav('活动日历');
         await shot('calendar');await widthOk();
@@ -284,8 +290,10 @@ const issues=[];
         await size(360);await widthOk();
         console.log('archive, 17 pages, history T16/T17, filters, read-only, return');
 
-        await size(1024,860);await open();await nav('外观');
+        await size(1024,860);await open();await nav('设置');
         await shot('appearance');
+        assert.equal(await p.locator('main .hero').count(),0);
+        assert.equal(await btn('查看场次').count(),0);
         assert.equal(await p.locator('.swatch').count(),4);
         const lightMode=()=>p.locator('html.light').count();
         await p.emulateMedia({colorScheme:'light',reducedMotion:'no-preference'});
@@ -341,7 +349,17 @@ const issues=[];
         const large=png(0);large.writeUInt32BE(50000,16);await upload(large);
         assert.equal(await p.locator('#wall canvas').evaluate(e=>e.toDataURL()),prior);
         for(const choice of ['extra','off','auto'])await drop('文字衬底',choice);
+        await nav('概览');
+        offsets.push(await checkMarker());
+        assert.equal(await p.locator('main .hero').count(),1);
+        assert.equal(await p.locator('main .hero .art').isVisible(),false);
+        assert.equal(await p.locator('main .hero').evaluate(e=>getComputedStyle(e).backgroundImage),'none');
+        await nav('设置');
+        assert.equal(await p.locator('main .hero').count(),0);
         await nav('回到内置背景');
+        await nav('概览');
+        assert.equal(await p.locator('main .hero .art').isVisible(),true);
+        await nav('设置');
         await p.getByRole('slider',{name:'鼠标白光'}).press('ArrowRight');assert.equal(await p.getByRole('slider',{name:'鼠标白光'}).inputValue(),'46');await p.getByRole('slider',{name:'鼠标白光'}).press('ArrowLeft');
         await nav('深色');await nav('暮光紫');
         await slide('背景模糊',12);await slide('面板不透明度',72);
@@ -373,16 +391,18 @@ const issues=[];
         await widthOk();await shot('contrast');await p.emulateMedia({forcedColors:'none'});
         for(const width of [1440,1024,754,503,377,360]){
             await session.send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:width===503?1.5:width===377?2:1,mobile:false});
-            for(const name of ['概览','活动日历','场次记录','外观']){
+            for(const name of ['概览','活动日历','场次记录','设置']){
                 await nav(name);await widthOk();
+                offsets.push(await checkMarker());
                 assert.equal(await p.locator('html').evaluate(e=>e.style.getPropertyValue('--base')),'#7944C6');
                 if(width===1024||width===360)await shot('theme-'+width+'-'+name);
             }
         }
+        console.log('Navigation positions',offsets.length,'max CSS px',Math.max(...offsets));
         await session.send('Emulation.clearDeviceMetricsOverride');
-        const touch=await b.newContext({offline:true,hasTouch:true,viewport:{width:360,height:820}});
+        const touch=await b.newContext({locale:'zh-CN',offline:true,hasTouch:true,viewport:{width:360,height:820}});
         const tp=await touch.newPage();
-        await tp.goto(url);await tp.getByRole('button',{name:'外观',exact:true}).tap();
+        await tp.goto(url);await tp.getByRole('button',{name:'设置',exact:true}).tap();
         assert.equal(await tp.locator('.lit').count(),0);
         await touch.close();
         await open();assert.equal(await p.locator('#wall canvas').evaluate(e=>e.width),1120);

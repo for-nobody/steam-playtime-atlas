@@ -2,7 +2,7 @@
 let launch=location.hash.slice(1);
 history.replaceState(null,'','/');
 let auth=null,deadline=0,closed=false,timer,editor,probe=false;
-function lock(message='本机编辑已失效，请从托盘或 --dashboard 重新打开并核对历史。'){
+function lock(message=tr('ui.EditingExpiredReopenFromTheTrayOrD')){
     if(closed)return;
     if(auth)post('close',{},true).catch(()=>{});
     closed=true;auth=null;launch='';clearInterval(timer);
@@ -34,49 +34,70 @@ function tick(){
     if(closed||!editor)return;
     const seconds=Math.ceil((deadline-Date.now())/1000);
     if(seconds<=0){leave();return;}
-    editor.countdown.textContent='剩余 '+Math.floor(seconds/60)+' 分 '+seconds%60+' 秒'+(seconds<=60?' · 即将失效':'');
+    editor.countdown.textContent=tr('ui.TimeLeft')+Math.floor(seconds/60)+tr('ui.minLabel278')+seconds%60+tr('ui.seconds')+(seconds<=60?tr('ui.ExpiringSoon'):'');
     editor.countdown.classList.toggle('warn',seconds<=60);
 }
 async function checkGrant(){
     if(!auth||probe||document.hidden)return;
     probe=true;
     try{await post('snapshot',{check:true});tick();}
-    catch{if(!closed)lock('连接已中断，请重新打开编辑并核对保存结果。');}
+    catch{if(!closed)lock(tr('ui.ConnectionLostReopenTheEditorToChe'));}
     finally{probe=false;}
 }
 document.addEventListener('visibilitychange',()=>{tick();checkGrant();});
 function amount(value,sign=false){
-    if(value==null)return '未知';
+    if(value==null)return tr('ui.Unknown');
     let n=BigInt(value);
     const prefix=n<0n?'−':sign&&n>0n?'+':'';
     if(n<0n)n=-n;
     const fraction=String(n%1000000n).padStart(6,'0').replace(/0+$/,'');
-    return prefix+(n/1000000n)+(fraction?'.'+fraction:'')+' 秒';
+    return prefix+(n/1000000n)+(fraction?'.'+fraction:'')+tr(n===1000000n?'second':'ui.seconds');
 }
-function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,clear},snapshot){
+function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,clear,languagePicker,finish},snapshot){
     const countdown=span('expiry'),note=box('edit-note row wrap');
     note.setAttribute('role','status');
-    const announce=(...items)=>note.replaceChildren(...items);
-    const renew=button('续期',async()=>{
+    let lastLanguage=I18n.index;
+    const announce=(...items)=>{note.retranslate=null;note.replaceChildren(...items);};
+    const renew=button(tr('ui.Extend'),async()=>{
         renew.disabled=true;
         try{await post('snapshot',{renew:true});tick();}
-        catch{announce('暂时无法续期，请核对本机编辑状态。');}
+        catch{announce(tr('ui.CouldNotExtendCheckTheLocalEditor'));}
         finally{renew.disabled=false;}
     });
-    const exit=button('关闭本页编辑',async()=>{
+    const exit=button(tr('ui.EndEditing'),async()=>{
         exit.disabled=true;
-        try{await post('close');auth=null;lock('本页编辑已结束，可以关闭此标签。');}
-        catch{lock('无法确认关闭，请从托盘结束全部编辑。');}
+        try{await post('close');auth=null;lock(tr('ui.EditingEndedYouCanCloseThisTab'));}
+        catch{lock(tr('ui.CloseUnconfirmedEndAllEditingFromT'));}
     });
-    const reload=button('刷新记录',async()=>{
+    const reload=button(tr('ui.RefreshRecords'),async()=>{
         reload.disabled=true;
-        try{await latest();}catch{announce('刷新失败，请稍后重试。');}
+        try{await latest();}catch{announce(tr('ui.RefreshFailedTryAgainLater'));}
         finally{reload.disabled=false;}
     });
-    const toolbar=box('edit-bar row wrap',el('strong','','本机编辑'),countdown,renew,reload,exit,note);
+    const toolbar=box('edit-bar row wrap',el('strong','',tr('ui.LocalEditor')),countdown,renew,reload,exit,note);
+    async function endGuide(state){
+        if(closed)return;
+        try{
+            await post('guide',{state});
+            auth=null;closed=true;clearInterval(timer);editor.snapshot=null;
+            finish();editor=null;
+        }catch{if(!closed)announce(t('wizard.finishError'));}
+    }
+    function localize(){
+        if(!editor)return;
+        if(lastLanguage!==I18n.index){lastLanguage=I18n.index;note.retranslate?.();note.firstChild?.retranslate?.();}
+        renew.textContent=tr('ui.Extend');exit.textContent=tr('ui.EndEditing');reload.textContent=tr('ui.RefreshRecords');
+        toolbar.firstElementChild.textContent=tr('ui.LocalEditor');tick();
+        if(editor.snapshot.restricted){
+            const pending=editor.snapshot.sessions.some((m,i)=>m.allowed&&editor.snapshot.data.sessions[i].eligibility==='ready');
+            toolbar.replaceChildren(el('strong','',t('wizard.local')),countdown,reload,
+                button(t(pending?'wizard.later':'wizard.finish'),()=>endGuide(pending?2:3),'finish-guide'),
+                ...(pending?[button(t('wizard.off'),()=>endGuide(4),'link')]:[]),note);
+        }
+    }
     const latest=async()=>{
         const next=await post('snapshot');
-        if(!closed)refresh(next);
+        if(!closed){refresh(next);localize();}
         return next;
     };
     const locate=handle=>{
@@ -86,40 +107,42 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
             document.querySelector('.session-toggle[aria-expanded=true]')?.focus({preventScroll:true});
         }
     };
-    function saved(handle,published){
-        const target=handle?button('定位此场次',()=>locate(handle),'link'):null;
-        const rebuild=button('仅重建离线报告',async()=>{
+    function saved(handle,published,localizing=false){
+        const target=handle?button(tr('ui.FindSession'),()=>locate(handle),'link'):null;
+        const rebuild=button(tr('ui.RebuildOfflineReportOnly'),async()=>{
             rebuild.disabled=true;
             try{
                 if((await post('rebuild')).published){saved(handle,true);return;}
             }catch{}
             rebuild.disabled=false;
         });
-        announce(published?'记录已保存':'记录已保存，离线报告尚未更新',...(published?[]:[rebuild]),...(target?[target]:[]));
+        announce(published?tr('ui.ChangesSaved'):tr('ui.SavedOfflineReportStillOutOfDate'),...(published?[]:[rebuild]),...(target?[target]:[]));
+        note.retranslate=()=>saved(handle,published,true);if(localizing)return;
         (document.querySelector('.session-toggle[aria-expanded=true]')||target||renew).focus({preventScroll:true});
         if(!published||!document.querySelector('.expanded'))toolbar.scrollIntoView({block:'nearest'});
     }
     function summary(v){
-        return box('sub',endpointText(v.start,true),el('br',''),endpointText(v.end,true),v.excluded?' · 已排除':'');
+        return box('sub',endpointText(v.start,true),el('br',''),endpointText(v.end,true),v.excluded?tr('ui.ExcludedLabel293'):'');
     }
     function previewPane(p){
         const {before:a,after:b}=p;
         const side=(title,v)=>box('stack',el('strong','',title),v.values?summary(v.values):
-            box('sub',v.alias??'使用原名',v.excluded?' · 游戏已排除':' · 游戏未排除'));
+            box('sub',v.alias??tr('ui.UseOriginalName'),v.excluded?tr('ui.GameExcludedLabel295'):tr('ui.GameIncluded')));
         const grid=box('impact');
-        for(const [key,label] of [['duration','本场'],['game','游戏累计'],['global','全局并集'],['provisional','暂计'],['unallocated','未分日'],['pending','待确认']]){
+        for(const [key,label] of [['duration',tr('ui.Session')],['game',tr('ui.GameTotal')],['global',tr('ui.CombinedTotal')],['provisional',tr('ui.Provisional')],['unallocated',tr('ui.Unallocated')],['pending',tr('ui.NeedsReview')]]){
             if(key==='duration'&&!a.values)continue;
-            const fmt=key==='pending'?(n,sign)=>((sign&&n>0?'+':'')+n+' 场'):amount;
-            const diff=a[key]==null||b[key]==null?'未知':fmt(BigInt(b[key])-BigInt(a[key]),true);
-            grid.append(span('',label+'　'+fmt(a[key])+' → '+fmt(b[key])),el('strong','','变化 '+diff));
+            const fmt=key==='pending'?(n,sign)=>((sign&&n>0?'+':'')+n+tr('ui.sessions')):amount;
+            const diff=a[key]==null||b[key]==null?tr('ui.Unknown'):fmt(BigInt(b[key])-BigInt(a[key]),true);
+            grid.append(span('',label+'　'+fmt(a[key])+' → '+fmt(b[key])),el('strong','',tr('ui.Change')+diff));
         }
-        return box('edit-preview stack',box('values',side('保存前',a),side('保存后',b)),grid);
+        return box('edit-preview stack',box('values',side(tr('ui.BeforeSave'),a),side(tr('ui.AfterSave'),b)),grid);
     }
     function edit(action,label,target,id=null,offer=null){
         const game=id===null;
         const handle=target.handle;
         const row=game?null:editor.snapshot.data.sessions[id];
         const current=row&&row.versions.at(-1);
+        let renderedPreview,lastError;
         let parent=target.parent,revision=0,pair=null,busy=false,stale=false,checking=false;
         const dialog=el('dialog','editor');
         dialog.setAttribute('aria-label',label);
@@ -127,7 +150,8 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
         error.setAttribute('role','status');output.setAttribute('aria-live','polite');
         const caption=box('sub',editor.snapshot.data.games[game?editor.snapshot.games.indexOf(target):row.game].name,
             game?'':' · V'+parent);
-        const content=box('stack',el('h2','',label),caption,fields,output,error);
+        const heading=box('row wrap',el('h2','',label),languagePicker(true));
+        const content=box('stack',heading,caption,fields,output,error);
         const field=(name,type,value='')=>{
             const input=el(type==='textarea'?'textarea':'input','');
             if(type!=='textarea')input.type=type;
@@ -136,13 +160,13 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
         };
         const controls={},getValue={};
         if(current)fields.append(summary(current));
-        if(offer)fields.append(el('strong','','建议值'),summary(offer.values));
+        if(offer)fields.append(el('strong','',tr('ui.SuggestedValue')),summary(offer.values));
         if(action==='time'){
-            for(const [key,name] of [['start','开始'],['end','结束']]){
+            for(const [key,name] of [['start',tr('ui.Start')],['end',tr('ui.End')]]){
                 const p=current[key],local=p?.local||'';
-                const day=field(name+'日期','date',local.slice(0,10));
-                const time=field(name+'时间','time');time.step='1';time.value=local.slice(11,19);
-                const offset=field(name+'偏移','number',p?.offset??'');
+                const day=field(name+tr('ui.Date'),'date',local.slice(0,10));
+                const time=field(name+tr('ui.Time'),'time');time.step='1';time.value=local.slice(11,19);
+                const offset=field(name+tr('ui.Offset'),'number',p?.offset??'');
                 offset.min='-1439';offset.max='1439';
                 controls[key]=offset;
                 const fingerprint=()=>[day.value,time.value,offset.value].join('|'),old=fingerprint();
@@ -153,13 +177,13 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
                     if(parts.length===5)parts.push(0);
                     return {time:parts,offset:offset.value===''?undefined:Number(offset.value)};
                 };
-                fields.append(box('edit-point',el('label','',name+'日期',day),el('label','',name+'时间（秒）',time),el('label','',name+'偏移（分钟）',offset)));
+                fields.append(box('edit-point',el('label','',name+tr('ui.Date'),day),el('label','',name+tr('ui.TimeSeconds'),time),el('label','',name+tr('ui.OffsetMinutes'),offset)));
             }
-            fields.append(box('sub','使用记录当地时间。缺少时区依据时请填写 UTC 偏移分钟，例如 UTC+10 为 600。未改动的端点保留原精度。'));
+            fields.append(box('sub',tr('ui.UseRecordedLocalTimesEnterUTCOffse')));
         }
-        const reason=field('修改原因','textarea'),alias=field('游戏别名','textarea',target.alias??'');
-        if(action==='alias')fields.append(el('label','','游戏别名',alias));
-        else if(!['clear','accept','reject'].includes(action))fields.append(el('label','','修改原因（可选）',reason));
+        const reason=field(tr('ui.ReasonForChange'),'textarea'),alias=field(tr('ui.GameAlias'),'textarea',target.alias??'');
+        if(action==='alias')fields.append(el('label','',tr('ui.GameAlias'),alias));
+        else if(!['clear','accept','reject'].includes(action))fields.append(el('label','',tr('ui.ReasonOptional'),reason));
         const draft=()=>{
             const body={action,target:offer?.handle??handle,parent};
             if(action==='alias')body.alias=alias.value;
@@ -170,8 +194,8 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
             }
             return body;
         };
-        const cancel=button('取消',()=>dialog.close());
-        const review=button('预览影响',async()=>{
+        const cancel=button(tr('ui.Cancel'),()=>dialog.close());
+        const review=button(tr('ui.PreviewChanges'),async()=>{
             if(stale){
                 review.disabled=true;
                 try{
@@ -179,10 +203,10 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
                     const i=(game?next.games:next.sessions).findIndex(x=>x.handle===handle);
                     if(i<0||offer&&!next.sessions[i].offers.some(o=>o.handle===offer.handle))throw Error();
                     parent=(game?next.games:next.sessions)[i].parent;
-                    caption.replaceChildren('已重读，请核对新值与草稿。',game?next.data.games[i].name:
+                    caption.replaceChildren(tr('ui.ReloadedCompareTheNewValuesWithYou'),game?next.data.games[i].name:
                         box('','V'+parent,summary(next.data.sessions[i].versions.at(-1))));
-                    stale=false;review.textContent='预览影响';invalidate();
-                }catch{error.textContent='目标已变化或不可用，请取消并重新检查。';}
+                    stale=false;review.textContent=tr('ui.PreviewChanges');invalidate();
+                }catch{error.textContent=tr('ui.TargetChangedOrUnavailableCancelAn');}
                 finally{review.disabled=false;}
                 return;
             }
@@ -193,9 +217,10 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
                 const p=await post('preview',draft());
                 if(closed||turn!==revision||!dialog.open)return;
                 if(p.choose){
-                    output.replaceChildren('当地时间重复，请选择实际偏移。',box('row wrap',
+                    output.replaceChildren(tr('ui.RepeatedLocalTimeSelectTheActualOf'),box('row wrap',
                         p.offsets.map(m=>button(offsetText(m),()=>{controls[p.choose].value=m;invalidate();}))));
                 }else{
+                    renderedPreview=p;
                     pair={preview:p.preview,request:p.request};
                     output.replaceChildren(previewPane(p));
                     confirm.disabled=false;confirm.focus();
@@ -205,25 +230,25 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
             finally{review.disabled=false;}
         });
         function invalidate(){
-            revision++;pair=null;confirm.disabled=true;output.replaceChildren();error.textContent='';
+            revision++;pair=null;renderedPreview=null;lastError=null;confirm.disabled=true;output.replaceChildren();error.textContent='';
         }
         function failure(code){
-            invalidate();
+            invalidate();lastError=code;
             if(['PREVIEW_STALE','REVISION_CONFLICT'].includes(code)){
                 stale=true;
-                error.textContent='记录或统计已变化，草稿已保留。请重新读取后再预览。';
-                review.textContent='重新读取';review.focus();
+                error.textContent=tr('ui.RecordsOrTotalsChangedYourDraftIsK');
+                review.textContent=tr('ui.Reload');review.focus();
             }else{
-                error.textContent=({NO_CHANGE:'内容没有变化。',INPUT:'请补全日期、时分秒和有效偏移。',GAP:'该当地时间不存在。',ORDER:'结束时间不能早于开始时间。',
-                    LIMIT:'编辑队列已满，本次未保存，请稍后重新预览。',INVALID:'请核对日期、偏移与文字长度。',FORBIDDEN:'此项已失效，请重新打开核对历史。',BUSY:'写入者繁忙，请稍后重试。',NOT_SAVED:'本次未保存，请核对记录。'})[code]||'暂时无法完成，请稍后核对。';
+                error.textContent=({NO_CHANGE:tr('ui.NoChanges'),INPUT:tr('ui.EnterADateTimeWithSecondsAndAValid'),GAP:tr('ui.ThisLocalTimeDoesNotExist'),ORDER:tr('ui.EndCannotPrecedeStart'),
+                    LIMIT:tr('ui.QueueFullNothingSavedPreviewAgainL'),INVALID:tr('ui.CheckDatesOffsetsAndTextLength'),FORBIDDEN:tr('ui.ExpiredReopenToCheckYourHistory'),BUSY:tr('ui.WriterBusyTryAgainLater'),NOT_SAVED:tr('ui.NotSavedCheckTheRecords')})[code]||tr('ui.CouldNotFinishCheckAgainLater');
             }
         }
-        const confirm=button('确认保存',async()=>{
+        const confirm=button(tr('ui.ConfirmSave'),async()=>{
             if(busy||!pair)return;
             busy=true;review.disabled=cancel.disabled=confirm.disabled=true;
             const inputs=fields.querySelectorAll('input,textarea,button');
             inputs.forEach(x=>x.disabled=true);
-            error.textContent=checking?'正在核实保存结果':'正在保存…';
+            error.textContent=checking?tr('ui.CheckingSaveStatus'):tr('ui.Saving');
             let result;
             try{result=await post(checking?'result':'commit',pair);}
             catch(e){
@@ -239,18 +264,18 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
             if(result?.status==='saved'){
                 pair=null;
                 try{await latest();dialog.close();dialog.remove();saved(game?null:handle,result.published);}
-                catch{if(!closed)lock(result.published?'记录已保存。请重新打开核对最新历史。':'记录已保存，离线报告尚未更新。请重新打开核对历史并仅重建报告。');}
+                catch{if(!closed)lock(result.published?tr('ui.SavedReopenToCheckTheLatestHistory'):tr('ui.SavedReopenToVerifyHistoryAndRebui'));}
                 return;
             }
             if(result){
                 // A missing response never authorizes a second submission.
                 checking=true;
-                confirm.textContent='查询保存结果';
-                error.textContent=result.status==='unsubmitted'?'当前尚未提交。请再次查询或重新进入核对历史。':'正在核实保存结果，请查询结果或重新进入核对历史。';
-                confirm.disabled=false;cancel.textContent='退出并重新核对';
+                confirm.textContent=tr('ui.CheckSaveStatus');
+                error.textContent=result.status==='unsubmitted'?tr('ui.NotSubmittedYetCheckAgainOrReopenH'):tr('ui.CheckingTheSaveQueryItsStatusOrReo');
+                confirm.disabled=false;cancel.textContent=tr('ui.ExitAndRecheck');
             }else{
                 inputs.forEach(x=>x.disabled=false);review.disabled=false;
-                confirm.textContent='确认保存';cancel.textContent='取消';
+                confirm.textContent=tr('ui.ConfirmSave');cancel.textContent=tr('ui.Cancel');
             }
             busy=false;cancel.disabled=false;
         },'edit-strong');
@@ -258,24 +283,59 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
         fields.addEventListener('input',invalidate);
         dialog.oncancel=e=>{if(busy)e.preventDefault();};
         dialog.onclose=()=>{revision++;dialog.remove();if(checking&&pair)leave();};
+        dialog.retranslate=()=>{
+            const title=tr('ui.'+({time:'EditSession',undo:'UndoLastChange',restore:'RestoreSession',exclude:'ExcludeSession',
+                accept:'AcceptSuggestion',reject:'RejectSuggestion',alias:'EditAlias',clear:'ClearAlias',
+                restoreGame:'RestoreGame',excludeGame:'ExcludeGame'})[action]);
+            heading.replaceChildren(el('h2','',title),languagePicker(true));dialog.setAttribute('aria-label',title);
+            cancel.textContent=tr(checking?'ui.ExitAndRecheck':'ui.Cancel');
+            review.textContent=tr(stale?'ui.Reload':'ui.PreviewChanges');
+            confirm.textContent=tr(checking?'ui.CheckSaveStatus':'ui.ConfirmSave');
+            if(current)fields.firstChild.replaceWith(summary(current));
+            if(offer)fields.querySelector('strong').textContent=tr('ui.SuggestedValue');
+            for(const [i,point] of fields.querySelectorAll('.edit-point').entries()){
+                const name=tr(i?'ui.End':'ui.Start');
+                [...point.children].forEach((node,j)=>{
+                    node.firstChild.nodeValue=name+tr(['ui.Date','ui.TimeSeconds','ui.OffsetMinutes'][j]);
+                    node.lastChild.setAttribute('aria-label',name+tr(['ui.Date','ui.Time','ui.Offset'][j]));
+                });
+                if(i)point.nextSibling.textContent=tr('ui.UseRecordedLocalTimesEnterUTCOffse');
+            }
+            for(const [input,key,captionKey] of [[reason,'ReasonForChange','ReasonOptional'],[alias,'GameAlias','GameAlias']]){
+                input.setAttribute('aria-label',tr('ui.'+key));
+                if(input.parentNode)input.parentNode.firstChild.nodeValue=tr('ui.'+captionKey);
+            }
+            if(renderedPreview)output.replaceChildren(previewPane(renderedPreview));
+            if(lastError)failure(lastError);
+            if(checking||busy)error.textContent=tr(checking?'ui.CheckingSaveStatus':'ui.Saving');
+        };
         dialog.append(content,box('row wrap edit-actions',cancel,review,confirm));
         document.body.append(dialog);dialog.showModal();
     }
     function session(id,s,v){
         const target=editor.snapshot.sessions[id];
-        if(s.open||!target)return span('sub','未归档，暂不可修改');
+        if(s.open||!target)return span('sub',tr('ui.StillOpenEditingUnavailable'));
         const action=(op,name,offer)=>button(name,()=>edit(op,name,target,id,offer),op==='time'?'edit-strong':'');
-        return box('row wrap',action('time','修改场次'),s.versions.length>1?action('undo','撤销上次修改'):null,
-            v.excluded?action('restore','恢复场次'):action('exclude','排除场次'),
-            target.offers.map(o=>box('row wrap',summary(o),action('accept','接受建议',o),action('reject','拒绝建议',o))));
+        return box('row wrap',action('time',tr('ui.EditSession')),s.versions.length>1?action('undo',tr('ui.UndoLastChange')):null,
+            v.excluded?action('restore',tr('ui.RestoreSession')):action('exclude',tr('ui.ExcludeSession')),
+            target.offers.map(o=>box('row wrap',summary(o),action('accept',tr('ui.AcceptSuggestion'),o),action('reject',tr('ui.RejectSuggestion'),o))));
     }
     function game(id){
         const target=editor.snapshot.games[id];
         const action=(op,name)=>button(name,()=>edit(op,name,target));
-        return box('row wrap',action('alias','修改别名'),target.alias!=null?action('clear','清除别名'):null,
-            editor.snapshot.data.games[id].excluded?action('restoreGame','恢复游戏'):action('excludeGame','排除游戏'));
+        return box('row wrap',action('alias',tr('ui.EditAlias')),target.alias!=null?action('clear',tr('ui.ClearAlias')):null,
+            editor.snapshot.data.games[id].excluded?action('restoreGame',tr('ui.RestoreGame')):action('excludeGame',tr('ui.ExcludeGame')));
     }
-    editor={snapshot,toolbar,countdown,clear,game,session};
+    async function setLocale(locale){
+        try{const r=await post('language',{locale});if(!r.published)announce(t('error.savedOfflineOld'));}
+        catch{announce(t('settings.pageOnly'));}
+    }
+    function describe(v){
+        const point=p=>[tr('ui.Unknown'),tr('ui.Observed'),tr('ui.Recovered'),tr('ui.Estimated'),tr('ui.UserConfirmed')][p.source]+' · '+['',tr('ui.Seconds'),tr('ui.Milliseconds'),tr('ui.Microseconds')][p.precision];
+        return point(v.start)+' → '+point(v.end)+' · '+[tr('ui.Unknown'),tr('ui.Normal'),tr('ui.ProcessCrash'),tr('ui.SteamInterrupted'),tr('ui.SystemShutdown'),tr('ui.SystemInterrupted')][v.ending]+' · '+[tr('ui.Unknown'),tr('ui.Suspected'),tr('ui.Confirmed')][v.confidence];
+    }
+    editor={snapshot,toolbar,countdown,clear,game,session,post,latest,announce,amount,setLocale,describe,localize,finish:endGuide};
+    localize();
     return editor;
 }
 (async()=>{
@@ -284,6 +344,7 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
     auth=await request;
     const snapshot=await post('snapshot');
     if(closed)return;
+    I18n.use(snapshot.data.locale?snapshot.data.locale-1:snapshot.system);
     mount(helpers=>attach(helpers,snapshot));tick();
     let count=0;
     timer=setInterval(()=>{tick();if(++count%10===0)checkGrant();},1000);

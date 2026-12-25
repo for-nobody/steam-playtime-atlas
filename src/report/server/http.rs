@@ -12,9 +12,9 @@ const LARGE: Fault = Fault(413, "TOO_LARGE");
 const DEADLINE: Duration = Duration::from_secs(5);
 const SHELL: &str = r#"<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Playtime Atlas · 本机编辑</title><link rel="stylesheet" href="/style.css">
+<title>Playtime Atlas</title><link rel="stylesheet" href="/style.css">
 <link rel="icon" href="data:,"><script src="/editor.js" defer></script></head>
-<body><div id="wall"></div><div id="light"></div><header></header><main tabindex="-1">正在验证本机编辑权限…</main><footer></footer></body></html>"#;
+<body><div id="wall"></div><div id="light"></div><header></header><main tabindex="-1">Playtime Atlas …</main><footer></footer></body></html>"#;
 
 pub(super) fn listen(listener: TcpListener, shared: Arc<Shared>) {
     let mut connections: Vec<(TcpStream, JoinHandle<()>)> = Vec::new();
@@ -174,7 +174,16 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
                 "text/javascript",
                 concat!(
                     "(()=>{ 'use strict';\n",
+                    "const Messages=",
+                    include_str!("../../messages.json"),
+                    ";\n",
+                    include_str!("../i18n.js"),
+                    "\n",
                     include_str!("../analytics.js"),
+                    "\n",
+                    include_str!("../review.js"),
+                    "\n",
+                    include_str!("../background.js"),
                     "\n",
                     include_str!("../app.js"),
                     "\n",
@@ -245,6 +254,7 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
         return Ok(Response::json(200, json!({"closed":true})));
     }
     let command = api::decode(path, &body)?;
+    let ending = matches!(command, api::Command::Guide(_));
     // A visibility check neither enters the writer nor renews the session.
     if matches!(command, api::Command::Check) {
         let g = shared.access();
@@ -270,11 +280,22 @@ fn handle(stream: &mut TcpStream, shared: &Shared) -> Result<Response, Fault> {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(reply) => break reply,
             Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < wait => {
-                shared.authorize(key, csrf)?;
+                if !ending {
+                    shared.authorize(key, csrf)?;
+                }
             }
             Err(_) => return Err(Fault(503, "CHECK_RESULT")),
         }
     };
+    // A successful guide exit has already revoked this tab. Its acknowledgment
+    // contains no private data. All other replies still require a live grant.
+    if ending
+        && result
+            .as_ref()
+            .is_ok_and(|v| v.get("closed") == Some(&Value::Bool(true)))
+    {
+        return Ok(Response::json(200, json!({"closed":true})));
+    }
     shared.authorize(key, csrf)?;
     result.map(|v| Response::json(200, v))
 }

@@ -30,7 +30,12 @@ pub(crate) mod runtime;
 pub(crate) mod verification;
 
 const APPLICATION_ID: i64 = 0x5350_4154; // SPAT
-const SCHEMA_VERSION: i64 = 1;
+#[path = "../locale.rs"]
+pub(crate) mod locale;
+#[path = "schema/preferences.rs"]
+pub(crate) mod preferences;
+const SCHEMA_VERSION: i64 = 2;
+const INCREMENT: &str = include_str!("schema_v2.sql");
 const DDL: &str = include_str!("schema_v1.sql");
 const MAX_HISTORY_PAGE: u16 = 256;
 
@@ -122,6 +127,30 @@ enum Mode {
 }
 
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn test_migration(parent: &Path, stage: u8) -> Result<(), StoreIssue> {
+        let mut raw =
+            bootstrap::open_existing(parent, false, |_| Ok(true)).map_err(bootstrap_issue)?;
+        migrate(&mut raw.connection, |i| {
+            if stage == i {
+                Err(StoreIssue::Cancelled)
+            } else {
+                Ok(())
+            }
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn test_initialize_v1(parent: &Path) -> Result<Self, StoreIssue> {
+        let mut database =
+            bootstrap::initialize(parent, create_v1, |db| Ok(verify_schema(db).is_ok()))
+                .map_err(bootstrap_issue)?;
+        authorization::install(&mut database.connection, false)?;
+        Ok(Self {
+            database,
+            write_uncertain: false,
+        })
+    }
+
     pub(crate) fn initialize(local_app_data: &Path) -> Result<Self, StoreIssue> {
         Self::connect(local_app_data, Mode::Initialize)
     }
@@ -165,6 +194,9 @@ impl Store {
                     _ => StoreIssue::InvalidWriteSettings,
                 }
             })?;
+        }
+        if !read_only && schema_version(&database.connection)? == 1 {
+            migrate(&mut database.connection, |_| Ok(()))?;
         }
         authorization::install(&mut database.connection, read_only)?;
         Ok(Self {
@@ -221,31 +253,32 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn resident_counts(&self) -> Result<(i64, [usize; 4]), StoreIssue> {
+    pub(crate) fn resident_counts(&self) -> Result<(i64, [usize; 5]), StoreIssue> {
         // A single statement pins all counts and their version to the same
         // committed snapshot. The resident host caches it by data version.
         self.database
             .connection
             .query_row(
-                "SELECT data_version,
-                (SELECT count(*) FROM open_sessions),
-                (SELECT count(*) FROM sessions s JOIN session_values v ON v.value_id=coalesce(
-                    (SELECT after_value FROM revisions r WHERE r.session_id=s.session_id
-                     ORDER BY revision_no DESC LIMIT 1), s.original_value)
-                    LEFT JOIN time_points a ON a.point_id=v.start_point
-                    LEFT JOIN time_points b ON b.point_id=v.end_point
-                    WHERE v.completeness<>1 OR a.utc_micros IS NULL OR b.utc_micros IS NULL
-                        OR a.source NOT IN (1,2,4) OR b.source NOT IN (1,2,4)),
+                "WITH effective AS (SELECT v.completeness,a.utc_micros AS start,b.utc_micros AS finish,a.source AS first,b.source AS last
+                    FROM sessions s JOIN session_values v ON v.value_id=coalesce(
+                    (SELECT after_value FROM revisions r WHERE r.session_id=s.session_id ORDER BY revision_no DESC LIMIT 1),s.original_value)
+                    LEFT JOIN time_points a ON a.point_id=v.start_point LEFT JOIN time_points b ON b.point_id=v.end_point
+                    WHERE v.excluded=0 AND coalesce((SELECT after_excluded FROM app_policy_history h
+                        WHERE h.app_id=s.app_id ORDER BY version DESC LIMIT 1),0)=0)
+                SELECT data_version,(SELECT count(*) FROM open_sessions),
+                (SELECT count(*) FROM effective WHERE completeness<>1 OR start>finish
+                    OR (first<>3 AND last<>3 AND (start IS NULL OR finish IS NULL OR first=0 OR last=0))),
                 (SELECT count(*) FROM pending_reviews),
                 (SELECT count(*) FROM recovery_suggestions g
                     WHERE NOT EXISTS (SELECT 1 FROM suggestion_decisions d
                         WHERE d.suggestion_id=g.suggestion_id)
                     AND g.basis_revision_no IS (SELECT max(r.revision_no) FROM revisions r
-                        WHERE r.session_id=g.session_id))
+                        WHERE r.session_id=g.session_id)),
+                (SELECT count(*) FROM effective WHERE completeness=1 AND (first=3 OR last=3) AND (start IS NULL OR finish IS NULL OR start<=finish))
                 FROM runtime_state WHERE singleton=1",
                 [],
                 |row| {
-                    let mut counts = [0; 4];
+                    let mut counts = [0; 5];
                     for (index, count) in counts.iter_mut().enumerate() {
                         let value = row.get::<_, i64>(index + 1)?;
                         *count = usize::try_from(value)
@@ -547,15 +580,52 @@ fn insert_point(tx: &Transaction<'_>, point: Option<&Endpoint>) -> Result<Option
 }
 
 pub(super) fn create_schema(tx: &Transaction<'_>) -> Result<(), SqlError> {
+    create_v1(tx)?;
+    extend_schema(tx)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+}
+
+pub(crate) fn create_v1(tx: &Transaction<'_>) -> Result<(), SqlError> {
     configure_history(tx)?;
     tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.pragma_update(None, "user_version", 1)?;
     tx.execute_batch(DDL)?;
     tx.execute("INSERT INTO settings VALUES (1, 0, 0)", [])?;
     tx.execute(
         "INSERT INTO runtime_state VALUES (1, randomblob(16), 0, ?1, zeroblob(8), zeroblob(8))",
         [CURSOR_FORMAT],
     )?;
+    Ok(())
+}
+
+fn extend_schema(tx: &Transaction<'_>) -> Result<(), SqlError> {
+    tx.execute_batch(INCREMENT)?;
+    tx.execute("INSERT INTO display_settings VALUES(1,0,0,0,12,72)", [])?;
+    tx.execute("INSERT INTO wallpaper VALUES(1,NULL)", [])?;
+    Ok(())
+}
+
+fn schema_version(db: &Connection) -> Result<i64, StoreIssue> {
+    Ok(db.pragma_query_value(None, "user_version", |r| r.get(0))?)
+}
+
+pub(crate) fn migrate(
+    db: &mut Connection,
+    gate: impl Fn(u8) -> Result<(), StoreIssue>,
+) -> Result<(), StoreIssue> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    verify_schema(&tx)?;
+    if schema_version(&tx)? == 1 {
+        verification::verify_contents(&tx).map_err(|_| StoreIssue::InvalidMetadata)?;
+        extend_schema(&tx)?;
+        gate(1)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        gate(2)?;
+        verify_schema(&tx)?;
+        verification::verify_contents(&tx).map_err(|_| StoreIssue::InvalidMetadata)?;
+        gate(3)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -573,13 +643,18 @@ fn verify_schema(db: &Connection) -> Result<(), StoreIssue> {
     if pragma("application_id")? != APPLICATION_ID {
         return Err(StoreIssue::ForeignDatabase);
     }
-    if pragma("user_version")? != SCHEMA_VERSION {
+    let version = pragma("user_version")?;
+    if !matches!(version, 1 | SCHEMA_VERSION) {
         return Err(StoreIssue::UnsupportedSchemaVersion);
     }
     // Compare the version's catalog definitions with the exact definitions used
     // for creation. This catches a missing constraint even if its table remains.
     let mut expected = BTreeMap::new();
-    for object in DDL.split("-- object ").skip(1) {
+    let extra = if version == 1 { "" } else { INCREMENT };
+    for object in [DDL, extra]
+        .into_iter()
+        .flat_map(|ddl| ddl.split("-- object ").skip(1))
+    {
         let (header, sql) = object.split_once('\n').expect("schema entry has SQL");
         let (kind, name) = header
             .split_once(' ')
@@ -618,6 +693,16 @@ fn verify_schema(db: &Connection) -> Result<(), StoreIssue> {
         [],
         |row| row.get(0),
     )?;
+    if version == SCHEMA_VERSION
+        && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM display_settings JOIN wallpaper USING(singleton)
+          WHERE singleton=1 AND boundary<=coalesce((SELECT max(history_seq) FROM sessions),0))",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(StoreIssue::InvalidMetadata);
+    }
     if !initialized {
         return Err(StoreIssue::InvalidMetadata);
     }

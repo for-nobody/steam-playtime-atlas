@@ -2,7 +2,19 @@
 
 A local Steam playtime tracker for Windows, built with Rust and encrypted SQLite storage. It builds a private, self-contained HTML report and supports local editing on explicit request. [Implementation and acceptance status](docs/tasks/README.md)
 
-## Quick start · 快速上手
+## 1.1.0 · Local test candidate / 本机测试候选
+
+**The published download below is still v1.0.0.** Version 1.1.0 adds single-tab history review, per-session and batch confirmation, whole-batch undo, historical calendar allocation and four display languages. The offline report and full local editor remember backgrounds separately. [Four-language guide](docs/design/M10/QUICKSTART.md) · [Changes and known limits](docs/design/M10/RELEASE_NOTES.md)
+
+**1.1.0 尚未发布。** 默认双击后，首次有可确认的历史时会在同一标签中显示向导。可稍后继续，或按游戏和当地开始日选择场次，预览去重总量、重叠和分日变化，再确认或整批撤销。缺少可靠时区依据时可只计入总量。从托盘或 `--dashboard` 进入完整编辑。界面支持简体中文、繁體中文、English、日本語。
+
+**已确认但时间轴为空**　请检查概览中的累计时长和未分日提示。旧版若只确认了总量，运行 `PlaytimeAtlas.exe --dashboard`，在概览或单款游戏的场次页点「补充分日并预览」，核对每组的整场时区或固定偏移，取消不确定的场次，再确认。支持整批撤销，起止时间和总量保持不变。若记录在过去的周，可点「查看最近有记录的一周」。
+
+**Before testing, exit the old app and back up the entire data folder.** The first write upgrades the database. Version 1.0 cannot read it afterwards.
+
+**试用前请先退出旧版并备份整个 `%LOCALAPPDATA%\SteamPlaytimeAtlas`。** 同一份备份中的 `playtime.db` 与 `playtime.key` 需要成对保留。首次写入会升级数据库，旧版无法直接打开升级后的库。回退需恢复升级前的配对备份，之后的更改会丢失。
+
+## Quick start · 已发布版本 v1.0.0
 
 **[Download v1.0.0 / 下载 Windows 11 x64 ZIP](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SteamPlaytimeAtlas-v1.0.0-windows-x64.zip)** · [SHA256SUMS.txt](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.0.0/SHA256SUMS.txt) · [Release notes / 发布说明](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.0.0) · [MIT](LICENSE) · [User guide / 使用说明](docs/design/M9/QUICKSTART.md)
 
@@ -152,6 +164,7 @@ Pass at most one exact, lowercase option. The table describes the current exit c
 
 | Input or outcome | Exit code | Output |
 | --- | --- | --- |
+| `--help` | 0 | Localized usage without initialization or collection |
 | `--version` | 0 | One line on stdout, `PlaytimeAtlas <package version>` |
 | `--verify` with an existing consistent database | 0 | `VERIFY_OK` on stdout |
 | `--verify` without an initialized database | 1 | `VERIFY_NOT_INITIALIZED` on stderr |
@@ -159,7 +172,7 @@ Pass at most one exact, lowercase option. The table describes the current exit c
 | Execution failure | 1 | `EXECUTION_FAILED` on stderr |
 | Unknown, repeated, combined or extra arguments, including an empty string | 2 | `INVALID_ARGUMENT` on stderr |
 | `--tray`, or no arguments with the resident preference enabled | 0 | The first instance stays in the tray until safe exit. A later instance exits on confirmation. |
-| No arguments with resident preference off | 0 | Sync, refresh, open the local report once, then exit |
+| No arguments with resident preference off | 0 | Sync once and open a single history review tab if eligible. Otherwise open the offline report and exit |
 | `--once` | 0 | Sync and refresh silently, regardless of resident preference |
 | `--report` | 0 | Rebuild from an existing readable store without checking Steam or opening a browser |
 | Report, browser or writer error | 1 | `REPORT_DATA_FAILED`, `REPORT_PUBLISH_FAILED`, `BROWSER_FAILED`, `WRITER_BUSY` or `SYNC_PAUSED` |
@@ -175,7 +188,7 @@ Run `PlaytimeAtlas.exe --dashboard` or select “打开本机编辑” in the tr
 
 On the records tab, expand an archived session. Edit local dates and times to the second, check UTC offsets and optionally explain the change. Preview the totals before confirming. You can undo a revision, decide a suggestion, exclude or restore a session or game, and change the game alias. A conflict keeps the draft for review. If a reply is lost, query the original result or reopen history. A saved change remains saved if report publication fails. Release the file lock and rebuild only.
 
-Editing uses one exclusive temporary IPv4 loopback listener. Each deliberate launch grants one tab 60 seconds to exchange a one-time URL fragment, which the page removes immediately. Browser history, extensions or launch tools may still see that fragment. Never share the launch URL. A tab keeps its credentials and drafts in memory. Refreshing requires a new launch. Inactivity expires after 10 minutes and renewal is limited to an hour in total. Close the current page using its button, or choose “结束全部编辑” in the tray. A lost tab may time out later.
+The first history review and full editing share a temporary IPv4 loopback listener. Review access is limited to its initial scope, confirmations and undoing its own batches. Each deliberate launch grants one tab 60 seconds to exchange a one-time URL fragment, which the page removes immediately. Browser history, extensions or launch tools may still see that fragment. Never share the launch URL. A tab keeps its credentials and drafts in memory. Refreshing requires a new launch. Inactivity expires after 10 minutes and renewal is limited to an hour in total. Close the current page using its button, or choose “结束全部编辑” in the tray. A lost tab may time out later.
 
 ## What counts as playtime?
 
@@ -187,12 +200,12 @@ The timing engine pairs available Steam observations into sessions, preserves sh
 
 - **Run once** to reconcile Steam’s current and rotated logs with local history, refresh the report and exit.
 - **Stay in the Windows tray** to follow log changes and capture process exits without a permanent application window.
-- **Open `Dashboard.html`** in a browser to explore a self-contained, offline snapshot. Use the overview, calendar, session records and appearance tabs. Revision history is read-only.
+- **Open `Dashboard.html`** in a browser to explore a self-contained, offline snapshot. Use the overview, calendar, session records and settings tabs. Revision history is read-only.
 - **Keep the original record.** A correction adds a version with the previous and new values, the time of the change and an optional reason. Later scans leave that decision intact.
 
 ## Data stays on the PC
 
-The offline report needs no network access. Only an explicit editing request starts the loopback service. The collector reads Steam and Windows records in place and keeps structured session data without archiving the source logs.
+The offline report needs no network access. A first-run review or an explicit local editing action starts a temporary loopback service. The offline report never connects to it. The collector reads Steam and Windows records in place and keeps structured session data without archiving the source logs.
 
 > **The HTML report contains readable personal history.** Database encryption does not protect this file. Keep reports, keys, databases and real logs out of public repositories.
 
@@ -243,13 +256,15 @@ $LASTEXITCODE
 
 使用 `PlaytimeAtlas.exe --tray` 启动常驻，继续支持版本查询和只读核验。托盘提供立即同步、暂停、继续补读和安全退出。暂停仅持续到本次继续或退出，继续会补读仍保留的两份日志。首次显式启动可在当前用户的专属数据根建立加密库。无参数默认常驻和登录自启是两个独立开关，默认都关闭。单实例用本机命名管道确认，普通采集无需管理员权限。可查看离线报告、定位待确认场次，暂停期间仍可仅重建。
 
-默认常驻关闭时双击会同步、刷新并打开一次默认浏览器后退出。`--once` 始终静默同步并刷新。已有托盘时由其串行处理，暂停中拒绝同步。`--report` 仅从已有库强制重建，不发现 Steam、不推进游标、不打开浏览器。运行 `PlaytimeAtlas.exe --dashboard` 或从托盘选择「打开本机编辑」。已有实例转给所有者在默认浏览器打开，独立实例仅打开已有库，最后一份资格结束后退出。缺库请先同步。暂停期间仍可编辑已归档场次。成功退出 0，执行失败 1，参数错误 2。缺库或读库失败、写入者忙及浏览器启动失败分别提示 `REPORT_DATA_FAILED`、`WRITER_BUSY` 和 `BROWSER_FAILED`。
+默认常驻关闭时双击会同步并打开一个标签。首次有合格历史时进入受限核对，结束后留在同一页查看只读概览。完成后日常双击打开离线文件。`--once` 始终静默同步并刷新。已有托盘时由其串行处理，暂停中拒绝同步。`--report` 仅从已有库强制重建，不发现 Steam、不推进游标、不打开浏览器。运行 `PlaytimeAtlas.exe --dashboard` 或从托盘选择「打开本机编辑」。已有实例转给所有者在默认浏览器打开，独立实例仅打开已有库，最后一份资格结束后退出。缺库请先同步。暂停期间仍可编辑已归档场次。成功退出 0，执行失败 1，参数错误 2。缺库或读库失败、写入者忙及浏览器启动失败分别提示 `REPORT_DATA_FAILED`、`WRITER_BUSY` 和 `BROWSER_FAILED`。
 
 在「场次记录」展开一行，按秒修改时间、核对 UTC 偏移、选填原因，预览后确认。可查看历史、撤销、处理建议、排除或恢复场次和游戏、修改别名。遇到冲突请重新读取并核对草稿。回复丢失先查询原请求或重新打开历史。记录已保存但报告更新失败时，解除文件占用后仅重建。
 
-只有显式编辑才临时监听 IPv4 回环。一次性网址片段 60 秒内限一个标签兑换，页面立即清除片段，启动链路、浏览器历史或扩展仍可能看到它。请勿转发网址。授权和草稿仅存于页面内存，刷新后须重新进入。空闲 10 分钟到期，主动续期总计最长 60 分钟。可在页面关闭本标签编辑，或在托盘「结束全部编辑」。直接关浏览器可能延迟到超时回收。离线 HTML 始终只读。
+首次前台向导和主动打开的本机编辑共用临时 IPv4 回环服务。向导的写入权限限于本次核对范围和本次批次撤销，独立 HTML 不连接该服务。一次性网址片段 60 秒内限一个标签兑换，页面立即清除片段，启动链路、浏览器历史或扩展仍可能看到它。请勿转发网址。授权和草稿仅存于页面内存，刷新后须重新进入。空闲 10 分钟到期，主动续期总计最长 60 分钟。可在页面关闭本标签编辑，或在托盘「结束全部编辑」。直接关浏览器可能延迟到超时回收。离线 HTML 始终只读。
 
 直接打开 `%LOCALAPPDATA%\SteamPlaytimeAtlas\Dashboard.html` 可查看概览、活动日历、场次与只读修订史，并调整外观。无来源也可生成标为来源不可用的快照。请查看页尾截止时间和覆盖说明。仅重建缺少本轮存活证据时显示待核对，缺少连续当地日期依据的时长单列未分配。报告发布失败时旧页可能滞后，解除占用后用 `--report` 重建。浏览器启动失败可手动打开文件。
+
+M10 使用 [本机候选检查](scripts/m10-release.cjs) 和[构建手册](docs/design/M10/RELEASE.md)。离线壁纸和材质按浏览器与报告位置保存，完整编辑单独保存在本机库。设置里可仅本页试用、清除图片或切换语言。旧 HTML 副本不会自动获得这些更改。
 
 M8 使用 `scripts/verify-m8.ps1 -Mode Quick` 或 `-Mode Candidate`。实机桌面步骤只在专用断网客体启用，见[验收手册](docs/design/M8/VALIDATION.md)。
 

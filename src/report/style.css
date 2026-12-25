@@ -53,7 +53,7 @@ nav{padding:5px 8px 8px;gap:4px}
 .nav-item{font-size:14px;position:relative;padding:8px 12px;min-height:36px}
 .nav-item:last-child{margin-left:auto}
 [aria-current=page],button[aria-pressed=true]{background:var(--hover);font-weight:600}
-[aria-current=page]::after{content:"";position:absolute;bottom:0;width:28px;height:3px;border-radius:4px;background:var(--accent);animation:mark .22s}
+.nav-item[aria-current=page]::after{content:"";position:absolute;inset:auto 0 0 0;margin:0 auto;width:28px;height:3px;border-radius:4px;background:var(--accent);pointer-events:none;animation:mark .18s}
 @keyframes mark{from{transform:scaleX(.2)}}
 main,footer{margin:auto;max-width:1220px;padding:12px 14px 0}
 .heading{margin:2px 0 11px;flex-wrap:wrap;min-height:34px;gap:6px}
@@ -81,7 +81,8 @@ details[open]>:not(summary){animation:appear .16s}
  nav{flex-direction:column;align-items:stretch;gap:7px}
  .nav-item{justify-content:flex-start}
  .nav-item:last-child{margin:0}
- [aria-current=page]::after{width:3px;height:18px;left:0}
+ .nav-item[aria-current=page]::after{inset:0 auto 0 0;margin:auto 0;width:3px;height:18px;animation-name:mark-vertical}
+ @keyframes mark-vertical{from{transform:scaleY(.2)}}
  .collapsed .nav-item span,.collapsed .brand strong,.collapsed .logo{display:none}
  .collapsed .brand{padding:5px}
  .collapsed .privacy{font-size:10px;writing-mode:vertical-lr}
@@ -160,8 +161,8 @@ details[open]>:not(summary){animation:appear .16s}
  .heat-scroll{padding-bottom:11px}
 }
 
-.tools select[aria-label="选择周"]{width:155px}
-.tools:has(select[aria-label="选择周"]){gap:1px}
+.tools select.week-selector{width:155px}
+.tools:has(select.week-selector){gap:1px}
 .rank-item strong{font-weight:600}
 .heat-scroll{padding-top:10px;padding-bottom:8px}
 .heat{padding-bottom:12px}
@@ -304,6 +305,10 @@ details[open]>:not(summary){animation:appear .16s}
 .protect .card:not(.hero){box-shadow:inset 0 0 0 2000px rgb(var(--surface)/.34),0 1px 6px #0001}
 .protect :is(body,select,input,button){text-shadow:0 1px 2px var(--shade)}
 .light .hero{color:white;text-shadow:0 1px 3px #20242b}
+.custom-wall .card.hero{background:rgb(var(--surface) / var(--panel));color:var(--fg);text-shadow:none}
+.custom-wall .hero .art{display:none}
+.custom-wall .hero :is(.row,.meta){color:var(--fg)}
+.custom-wall.protect .card.hero{box-shadow:inset 0 0 0 2000px rgb(var(--surface)/.34),0 1px 6px #0001}
 .illuminated #light{background:radial-gradient(240px circle at var(--px) var(--py),rgb(255 255 255 / calc(.23 * var(--glow))),transparent)}
 .lit:is(.card,.field,.nav-item){position:relative}
 .lit:is(.card,.field,.nav-item):before{content:"";position:absolute;pointer-events:none;inset:-1px;z-index:2;border-radius:inherit;padding:1px;background:radial-gradient(135px circle at var(--x) var(--y),rgb(255 255 255/var(--shine)),transparent);mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
@@ -344,3 +349,21 @@ output{color:var(--sub)}
 #wall canvas{opacity:.31}
 .light #wall canvas{opacity:.22}
 @media(max-width:650px){.swatch{gap:3px}.hero .meta .field{margin-top:4px}}
+
+.language{max-width:12em;min-width:0}
+.review-controls button,.review-result button,.review button,.batch-list button{height:auto;min-height:34px;white-space:normal;overflow-wrap:anywhere}
+.session:has(.pick-session){display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center}
+.session:has(.pick-session) .expanded{grid-column:1/-1}
+.review-line{padding:8px 0;border-bottom:1px solid var(--edge)}
+.review-line input,.editor input[type=checkbox]{width:auto}
+.review-basis{max-width:100%;text-overflow:ellipsis}
+.allocation{gap:5px;overflow-wrap:anywhere}
+.summary-box>.allocation,.profile>.allocation{border-top:1px solid var(--edge);padding-top:10px}
+.review .warn:empty{display:none}
+.review>div:first-child{padding-bottom:0}
+.batch-list,.review-result,.review-controls{overflow-wrap:anywhere}
+.review [hidden]{display:none}
+@media(max-width:700px){.heading{flex-wrap:wrap}.language{font-size:12px;max-width:10em}.review-basis{width:100%}}
+
+.restoring #wall,.restoring .art{visibility:hidden}
+.restoring .hero{background:rgb(var(--surface)/.64);color:inherit}

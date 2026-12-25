@@ -19,7 +19,10 @@ use crate::{
     timing::clock::windows::WindowsRules,
 };
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
-use std::{collections::VecDeque, path::Path};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+};
 
 pub(super) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Fault> {
     if body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
@@ -108,7 +111,34 @@ struct Refresh {
     #[serde(default, deserialize_with = "supplied")]
     check: Option<bool>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SelectionChunk {
+    seq: usize,
+    total: usize,
+    items: Vec<(String, String, u8)>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReviewDraft {
+    action: String,
+    #[serde(default, deserialize_with = "supplied")]
+    group: Option<usize>,
+    #[serde(default, deserialize_with = "supplied")]
+    reason: Option<String>,
+}
+#[derive(Default)]
+struct Pending {
+    expires: u64,
+    total: usize,
+    members: std::collections::BTreeMap<SessionId, (i64, u8)>,
+}
 pub(super) enum Command {
+    Guide(u8),
+    Language(u8),
+    Wallpaper(wallpaper::Request),
+    Select(SelectionChunk),
+    Review(ReviewDraft),
     Check,
     Snapshot(bool),
     Preview(Draft),
@@ -121,6 +151,33 @@ fn handle(s: &str) -> bool {
 }
 pub(super) fn decode(path: &str, body: &[u8]) -> Result<Command, Fault> {
     Ok(match path {
+        "/guide" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Exit {
+                state: u8,
+            }
+            let exit: Exit = parse(body)?;
+            if !(2..=4).contains(&exit.state) {
+                return Err(INVALID);
+            }
+            Command::Guide(exit.state)
+        }
+        "/wallpaper" => Command::Wallpaper(parse(body)?),
+        "/language" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Language {
+                locale: u8,
+            }
+            let l: Language = parse(body)?;
+            if l.locale > 4 {
+                return Err(INVALID);
+            }
+            Command::Language(l.locale)
+        }
+        "/selection" => Command::Select(parse(body)?),
+        "/review" => Command::Review(parse(body)?),
         "/snapshot" => match parse::<Refresh>(body)? {
             Refresh {
                 renew: None,
@@ -205,10 +262,16 @@ enum Target {
 }
 #[derive(Default)]
 pub(super) struct Tab {
+    upload: wallpaper::Upload,
     handles: HashMap<Target, String>,
     alias: HashMap<AppIdentity, Option<String>>,
     device: Option<[u8; 16]>,
     requests: VecDeque<Binding>,
+    pending: Pending,
+    scope: Option<i64>,
+    stage: u8,
+    allowed: std::collections::BTreeSet<SessionId>,
+    own: std::collections::BTreeSet<usize>,
 }
 struct Binding {
     pair: Pair,
@@ -221,6 +284,14 @@ fn values(v: &SessionValues) -> Value {
     serde_json::from_str(&render::values(v, None)).expect("encoded session")
 }
 impl Tab {
+    pub(super) fn new(scope: Option<Guide>) -> Self {
+        Self {
+            scope: scope.map(|g| g.boundary),
+            stage: scope.map_or(0, |g| g.state),
+            device: scope.map(|g| g.device),
+            ..Default::default()
+        }
+    }
     fn snapshot(&mut self, view: View) -> Answer {
         if self.device.is_some_and(|device| device != view.device()) {
             return Err(LOCKED);
@@ -246,14 +317,31 @@ impl Tab {
         for o in &view.offers {
             offers.entry(o.session).or_default().push(json!({"handle":reference(Target::Offer(o.session,o.id))?,"values":values(&o.values)}));
         }
-        for r in &view.rows {
+        self.pending = Pending::default();
+        self.allowed.clear();
+        let windows = WindowsRules::default();
+        let mut rules = edit::review::CalendarRules::new(&windows);
+        for (i, r) in view.rows.iter().enumerate() {
+            if self.scope.is_none_or(|limit| r.row.key.0 <= limit) {
+                self.allowed.insert(r.row.id);
+            }
             let id = r.row.id;
-            sessions.push(json!({"handle":reference(Target::Session(id))?,"parent":r.row.revision.to_string(),"offers":offers.remove(&id).unwrap_or_default()}));
+            let allowed = self.allowed.contains(&id);
+            let (fixed, zone) = if allowed {
+                rules.options(&r.row.values, &view.report.sessions[i])
+            } else {
+                (false, None)
+            };
+            sessions.push(json!({"handle":reference(Target::Session(id))?,"parent":r.row.revision.to_string(),
+                "allowed":allowed,"fixed":fixed,"zone":zone,"offers":offers.remove(&id).unwrap_or_default()}));
         }
         self.handles = handles;
         self.device = Some(view.device());
         let data: Value = serde_json::from_str(&render::payload(&view.report)).map_err(|_| BUSY)?;
-        Ok(json!({"data":data,"games":games,"sessions":sessions}))
+        Ok(
+            json!({"data":data,"games":games,"sessions":sessions,"restricted":self.scope.is_some(),"stage":self.stage,"own":self.own,
+            "system":crate::storage::schema::locale::windows(0)}),
+        )
     }
     fn preview(
         &mut self,
@@ -302,6 +390,97 @@ impl Tab {
             Err(Invalid::Conflict | Invalid::NotEditable) => return Err(CONFLICT),
             Err(_) => return Err(INVALID),
         };
+        self.bind(preview, now, epoch)
+    }
+    fn select(&mut self, chunk: SelectionChunk, now: u64) -> Answer {
+        if chunk.seq == 0 {
+            self.pending = Pending {
+                expires: now + 120000,
+                total: chunk.total,
+                ..Default::default()
+            };
+            self.requests
+                .retain(|r| matches!(r.ticket.status(), Outcome::Saved(_) | Outcome::Uncertain));
+        }
+        let mut pending = std::mem::take(&mut self.pending);
+        if pending.expires <= now
+            || pending.total != chunk.total
+            || chunk.seq != pending.members.len()
+            || !(1..=10000).contains(&chunk.total)
+            || !(1..=256).contains(&chunk.items.len())
+            || chunk.seq + chunk.items.len() > chunk.total
+        {
+            return Err(INVALID);
+        }
+        let reverse: HashMap<_, _> = self
+            .handles
+            .iter()
+            .filter_map(|(t, k)| {
+                if let Target::Session(id) = t {
+                    Some((k, *id))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (key, parent, basis) in chunk.items {
+            let id = *reverse.get(&key).ok_or(DENIED)?;
+            if !self.allowed.contains(&id) {
+                return Err(DENIED);
+            }
+            let version = parent.parse::<i64>().map_err(|_| INVALID)?;
+            if version < 0 || basis > 2 || pending.members.insert(id, (version, basis)).is_some() {
+                return Err(INVALID);
+            }
+        }
+        self.pending = pending;
+        Ok(json!({"received":self.pending.members.len()}))
+    }
+    fn review(
+        &mut self,
+        view: View,
+        input: ReviewDraft,
+        cal: &crate::timing::days::Calendar,
+        now: u64,
+        epoch: u64,
+    ) -> Answer {
+        use edit::review::{Review, Selection};
+        if self.device != Some(view.device()) {
+            return Err(CONFLICT);
+        }
+        let pending = std::mem::take(&mut self.pending);
+        self.requests
+            .retain(|r| matches!(r.ticket.status(), Outcome::Saved(_) | Outcome::Uncertain));
+        let op = if let Some(i) = input.group {
+            if input.action != "undo" || self.scope.is_some() && !self.own.contains(&i) {
+                return Err(DENIED);
+            }
+            Review::Undo(i)
+        } else {
+            if now >= pending.expires || pending.members.len() != pending.total {
+                return Err(INVALID);
+            }
+            let items: Vec<_> = pending
+                .members
+                .into_iter()
+                .map(|(id, (parent, basis))| Selection { id, parent, basis })
+                .collect();
+            match input.action.as_str() {
+                "confirm" => Review::Confirm(items),
+                "calendar" if self.scope.is_none() => Review::Calendar(items),
+                _ => return Err(DENIED),
+            }
+        };
+        let preview = view
+            .review(op, input.reason, cal, &WindowsRules::default())
+            .map_err(|e| match e {
+                Invalid::Conflict | Invalid::NotEditable => CONFLICT,
+                Invalid::NoChange => Fault(400, "NO_CHANGE"),
+                _ => INVALID,
+            })?;
+        self.bind(preview, now, epoch)
+    }
+    fn bind(&mut self, preview: edit::Preview, now: u64, epoch: u64) -> Answer {
         let request = random::<16>()?;
         let pair = Pair {
             request: hex(&request),
@@ -325,6 +504,9 @@ fn impact(x: &Impact) -> Value {
     json!({"values":x.values.as_ref().map(values),"duration":x.duration.map(|v|v.to_string()),
         "game":x.game.to_string(),"global":x.global.to_string(),"pending":x.pending,
         "unallocated":x.unallocated.to_string(),"provisional":x.provisional.to_string(),
+        "counts":x.counts,"conflict":x.conflict.to_string(),"unknown":(x.unallocated-x.conflict).to_string(),
+        "games":x.games.iter().map(i64::to_string).collect::<Vec<_>>(),
+        "days":x.days.iter().map(|(d,m)|(format!("{:04}-{:02}-{:02}",d.year,d.month,d.day),m.to_string())).collect::<BTreeMap<_,_>>(),
         "alias":x.alias,"excluded":x.game_excluded})
 }
 impl Server {
@@ -350,17 +532,66 @@ impl Server {
         let result = (|| -> Answer {
             let tab = s.authorize(&key, &csrf)?;
             let mut tab = tab.lock().map_err(|_| BUSY)?;
+            if let Command::Guide(state) = command {
+                if tab.scope.is_none() || !authorized() {
+                    return Err(DENIED);
+                }
+                let mut w = Store::open_write(parent).map_err(|_| BUSY)?;
+                if tab.device != w.state().ok().map(|s| s.device_id) {
+                    return Err(DENIED);
+                }
+                if tab.stage != 0 {
+                    if state == 3 && w.guide_target(true).map_err(|_| BUSY)?.is_some() {
+                        return Err(CONFLICT);
+                    }
+                    if state != 3 {
+                        w.guide(state).map_err(|_| BUSY)?;
+                    }
+                }
+                s.access().tabs.remove(&key);
+                return Ok(json!({"closed":true}));
+            }
             let touch = matches!(
                 command,
-                Command::Snapshot(true) | Command::Preview(_) | Command::Commit(_)
+                Command::Snapshot(true)
+                    | Command::Preview(_)
+                    | Command::Review(_)
+                    | Command::Commit(_)
             );
             let mut response = match command {
-                Command::Snapshot(_) | Command::Preview(_) => {
+                Command::Guide(_) => unreachable!(),
+                Command::Wallpaper(req) => {
+                    if tab.scope.is_some() || !authorized() {
+                        return Err(DENIED);
+                    }
+                    let device = tab.device;
+                    tab.upload
+                        .process(req, parent, device, s.now(), authorized)?
+                }
+                Command::Language(locale) => {
+                    if tab.scope.is_some() || !authorized() {
+                        return Err(DENIED);
+                    }
+                    let mut w = Store::open_write(parent).map_err(|_| BUSY)?;
+                    if tab.device != w.state().ok().map(|s| s.device_id) {
+                        return Err(DENIED);
+                    }
+                    w.language(locale).map_err(|_| BUSY)?;
+                    drop(w);
+                    json!({"published":publish()})
+                }
+                Command::Select(chunk) => tab.select(chunk, s.now())?,
+                Command::Snapshot(_) | Command::Preview(_) | Command::Review(_) => {
+                    if tab.scope.is_some() && matches!(command, Command::Preview(_)) {
+                        return Err(DENIED);
+                    }
                     let cal = request.calendar;
                     let mut store = Store::open_read_only(parent).map_err(|_| BUSY)?;
                     let view = edit::capture(&mut store, request).map_err(|_| BUSY)?;
                     drop(store);
-                    if let Command::Preview(d) = command {
+                    if let Command::Review(d) = command {
+                        tab.review(view, d, cal, s.now(), epoch)?
+                    } else if let Command::Preview(d) = command {
                         tab.preview(view, d, cal, s.now(), epoch)?
                     } else {
                         tab.snapshot(view)?
@@ -391,7 +622,20 @@ impl Server {
                                 changed = true;
                                 binding.published = Some(publish());
                             }
-                            json!({"status":"saved","version":r.version.to_string(),"object":r.object.map(|n|n.to_string()),"published":binding.published})
+                            let published = binding.published;
+                            if tab.scope.is_some()
+                                && let Some(n) = r.object
+                            {
+                                tab.own.insert((n - 1) as usize);
+                                if tab.stage == 1
+                                    && let Ok(mut db) = Store::open_write(parent)
+                                    && db.state().ok().map(|v| v.device_id) == tab.device
+                                    && db.guide(2).is_ok()
+                                {
+                                    tab.stage = 2;
+                                }
+                            }
+                            json!({"status":"saved","version":r.version.to_string(),"object":r.object.map(|n|n.to_string()),"published":published})
                         }
                         Outcome::Rejected(e) => {
                             return Err(match e {

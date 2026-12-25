@@ -59,6 +59,14 @@ impl Ticket {
         let reason = p.reason.as_deref();
         let expected_revision = p.parent;
         let (version, object) = match &p.change {
+            Change::Review(batch) => w.apply_review(
+                request,
+                batch,
+                reason,
+                guard,
+                #[cfg(test)]
+                |_| Ok(()),
+            )?,
             Change::Alias(alias) => (
                 w.set_alias_inner(
                     AliasEdit {
