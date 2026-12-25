@@ -17,7 +17,7 @@
 
 [开工与范围](../design/M11/README.md) · [启动与操作引导](../design/M11/INTERACTION.md) · [逐页决议](../design/M11/UX.md) · [合成验收](../design/M11/VALIDATION.md) · [回归与发布](../design/M11/RELEASE.md)
 
-**当前卡**　M11K IN_PROGRESS。共 11 张卡，清单 73/77，验收 PASS 73、FAIL 0、BLOCKED 0、NOT_RUN 4。
+**当前卡**　M11 已全部完成并归档。共 11 张主卡，清单 77/77，验收 PASS 77、FAIL 0、BLOCKED 0、NOT_RUN 0。
 
 | 卡号 | 原卡 | 前置 | 清单 | 验收组 | 状态 |
 | --- | --- | --- | --- | --- | --- |
@@ -31,11 +31,13 @@
 | M11H | [四语交付文案与 1.1.1 构建工具](complete_tasks/M11H_RELEASE_TOOLING.md) | M11G | 5/5 | 5 | DONE |
 | M11I | [无虚拟机回归、体验验收与资源记录](complete_tasks/M11I_LOCAL_REGRESSION.md) | M11H | 9/9 | 9 | DONE |
 | M11J | [干净重编译与本地发布包](complete_tasks/M11J_CLEAN_BUILD_AND_PACKAGE.md) | M11I | 6/6 | 6 | DONE |
-| M11K | [GitHub 正式发布与回下载](M11K_GITHUB_RELEASE.md) | M11J | 1/5 | 5 | IN_PROGRESS |
+| M11K | [GitHub 正式发布与回下载](complete_tasks/M11K_GITHUB_RELEASE.md) | M11J | 5/5 | 5 | DONE |
 
 ### 发布进度
 
-M11A～J 及 M11J1 已归档。维护者已通过本地人工审核，授权执行 M11K。以含 J1 的实际提交、[输入清单](../design/M11/CANDIDATE_INPUTS_J1.sha256)、[双语发布说明](../design/M11/RELEASE_NOTES.md)和[四语指南](../design/M11/QUICKSTART.md)为准。原[候选](../design/M11/CANDIDATE.md)和[构建](../design/M11/BUILD.md)只作历史对照。公开核验后更新首页、发布记录和 K 原卡。进度检查用 `node scripts/m11-plan.cjs check`。
+2026-12-26，[v1.1.1](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.1.1) 已作为稳定版发布。发行提交 [`9f0f56b`](https://github.com/for-nobody/steam-playtime-atlas/commit/9f0f56b88735eccf704934a3de00bd63c1d27210) 包含 M11J1。草稿、正式版及未登录下载均与审核包一致。见[发布核验](../design/M11/PUBLISHED.md)、[输入清单](../design/M11/CANDIDATE_INPUTS_J1.sha256)、[双语发布说明](../design/M11/RELEASE_NOTES.md)和[四语指南](../design/M11/QUICKSTART.md)。
+
+M11A～K 与 M11J1 均已归档。原[候选](../design/M11/CANDIDATE.md)和[构建](../design/M11/BUILD.md)仅作历史对照。进度检查用 `node scripts/m11-plan.cjs check` 和 `node scripts/m11-j1.cjs check`。
 
 ## M10 · v1.1.0 历史记录确认与国际化
 

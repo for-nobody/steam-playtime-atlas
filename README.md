@@ -6,7 +6,9 @@ Track Steam playtime on Windows 11 x64. Atlas reads local Steam logs, keeps an e
 
 ## Windows 11 x64 · v1.1.1
 
-[Latest public release / 最新正式版](https://github.com/for-nobody/steam-playtime-atlas/releases/latest) · [Quick start / 四语指南](docs/design/M11/QUICKSTART.md) · [Release notes / 发布说明](docs/design/M11/RELEASE_NOTES.md)
+**[Download for Windows x64 / 下载 Windows x64 版](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.1.1/SteamPlaytimeAtlas-v1.1.1-windows-x64.zip)** · [SHA256SUMS.txt](https://github.com/for-nobody/steam-playtime-atlas/releases/download/v1.1.1/SHA256SUMS.txt) · [v1.1.1 on GitHub / 正式版](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.1.1)
+
+ZIP SHA-256 `b768985e4e143e0368d8f025e72388acd5633bff97b179ed2cd14f5ddfd84fa9`
 
 The Windows executable uses the Microsoft Visual C++ x64 runtime. You can upgrade directly from v1.0.0.
 
@@ -32,7 +34,7 @@ Windows 程序依赖 Microsoft Visual C++ x64 运行库。可从 v1.0.0 直接�
 
 **M11 · v1.1.1** 在 Windows 本机完成 44 个目标的回归，462 项通过，0 项失败。资源测试单独运行。解包后的正式程序使用合成数据及无头 Edge 验证，未覆盖真实桌面操作。
 
-[Local regression / 本机回归](docs/design/M11/CANDIDATE_J1.md) · [Build verification / 构建核验](docs/design/M11/BUILD_J1.md) · [Source inventory / 输入清单](docs/design/M11/CANDIDATE_INPUTS_J1.sha256)
+[Local regression / 本机回归](docs/design/M11/CANDIDATE_J1.md) · [Build verification / 构建核验](docs/design/M11/BUILD_J1.md) · [Source inventory / 输入清单](docs/design/M11/CANDIDATE_INPUTS_J1.sha256) · [Release verification / 发布核验](docs/design/M11/PUBLISHED.md)
 
 <details>
 <summary>Previous milestones · 历史里程碑</summary>

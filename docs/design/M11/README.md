@@ -1,8 +1,8 @@
 # M11 · 体验优化
 
-**发布前增量**　[批量确认](BATCH_CONFIRMATION.md) 是当前交互决议，替代第二版中冲突的批量管理要求。第二版已接入，保留原 11 张卡和 77 组历史记录。M11J1 单列 10 组。以[当前任务索引](../../tasks/README.md)为准，不重新初始化，不沿用上轮发布包。维护者已通过人工审核，M11K 使用 J1 的[输入清单](CANDIDATE_INPUTS_J1.sha256)和[正式构建](BUILD_J1.md)。
+**[v1.1.1 已发布](https://github.com/for-nobody/steam-playtime-atlas/releases/tag/v1.1.1)**　2026-12-26 · Windows 11 x64 · [发布核验](PUBLISHED.md) · [任务索引](../../tasks/README.md)
 
-Steam Playtime Atlas ｜ 任务包第二版 · 就地编辑 ｜ Windows 11 x64 ｜ 目标 v1.1.1 ｜ 2026-12-26
+M11 的 11 张主卡共 77 组验收，全部通过。M11J1 的 10 组另计，全部通过。[批量确认](BATCH_CONFIRMATION.md) 是当前交互决议，替代第二版中冲突的批量管理要求。发行来源见 J1 的[输入清单](CANDIDATE_INPUTS_J1.sha256)和[正式构建](BUILD_J1.md)。
 
 首次打开时，玩家看见找到的游戏、场次和预计时长，确认一次即可看见有内容的报告。以后打开能直接浏览，想改哪场就进入那场，复杂情况由程序解释清楚下一步。保留 Windows 11 Fluent 视觉、四语、离线报告、加密库、可撤销修订和既有统计口径。
 
