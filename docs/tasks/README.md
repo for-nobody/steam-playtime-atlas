@@ -8,7 +8,7 @@
 
 [开工与范围](../design/M11/README.md) · [启动与操作引导](../design/M11/INTERACTION.md) · [逐页决议](../design/M11/UX.md) · [合成验收](../design/M11/VALIDATION.md) · [回归与发布](../design/M11/RELEASE.md)
 
-**当前卡**　M11J IN_PROGRESS。共 11 张卡，清单 66/77，验收 PASS 66、FAIL 0、BLOCKED 0、NOT_RUN 11。
+**当前卡**　M11K TODO。共 11 张卡，清单 72/77，验收 PASS 72、FAIL 0、BLOCKED 0、NOT_RUN 5。
 
 | 卡号 | 原卡 | 前置 | 清单 | 验收组 | 状态 |
 | --- | --- | --- | --- | --- | --- |
@@ -21,14 +21,14 @@
 | M11G | [托盘、按需浏览与关闭回收](complete_tasks/M11G_TRAY_AND_ENTRY_POINTS.md) | M11D、M11E、M11F | 7/7 | 7 | DONE |
 | M11H | [四语交付文案与 1.1.1 构建工具](complete_tasks/M11H_RELEASE_TOOLING.md) | M11G | 5/5 | 5 | DONE |
 | M11I | [无虚拟机回归、体验验收与资源记录](complete_tasks/M11I_LOCAL_REGRESSION.md) | M11H | 9/9 | 9 | DONE |
-| M11J | [干净重编译与本地发布包](M11J_CLEAN_BUILD_AND_PACKAGE.md) | M11I | 0/6 | 6 | IN_PROGRESS |
+| M11J | [干净重编译与本地发布包](complete_tasks/M11J_CLEAN_BUILD_AND_PACKAGE.md) | M11I | 6/6 | 6 | DONE |
 | M11K | [GitHub 正式发布与回下载](M11K_GITHUB_RELEASE.md) | M11J | 0/5 | 5 | TODO |
 
 ### 给 Codex 的起始指令
 
 先读本节和页尾隐私、流转与归档规则，再读 docs/design/M11/README.md 与 INTERACTION.md。默认双击直接浏览，点击目标就地修改，独立文件保持只读。Win32 选择框仅在设置中主动开启后显示。优先恢复未完成的活动卡，否则按表领取第一张依赖满足的 TODO。按卡实施、实测、回填，移动原卡并更新索引。每卡收尾运行 node scripts/m11-plan.cjs check。
 
-当前推进M11J。已完成卡的交接和复测历史见表内原卡。
+**当前停在人工审核。** M11A～J 已归档，详见[本机候选](../design/M11/CANDIDATE.md)和[审核包构建记录](../design/M11/BUILD.md)。本轮仅同步已审核的源码和文档到 main。M11K 保留 TODO，等待维护者审核本地程序包并另行决定是否发布。在获得新指示前不领取 K、不创建任何标签、草稿或 Release。已完成卡的交接和复测历史见表内原卡。
 
 体验调整全部完成后执行 M11I 本机回归和资源记录，限 Windows 11 x64、合成库、无头浏览器和托盘模型，不启用 VM。M11J 只重编译并核验正式本地包。M11K 单列已授权的远端操作，发布前核实目标及权限。不得将任务卡本身当作发布授权。
 

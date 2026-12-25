@@ -14,7 +14,9 @@ Extract the ZIP and double-click `PlaytimeAtlas.exe` to sync and view the report
 
 ## v1.1.1 candidate · 新版候选
 
-The following instructions apply to the v1.1.1 source. The current public download above is v1.0.0. 本节介绍仓库中的 v1.1.1，正式下载仍为上方的 v1.0.0。
+The following instructions apply to the v1.1.1 source. The local build is awaiting manual review. The current public download above is v1.0.0. 本节介绍仓库中的 v1.1.1，本机构建完成，等待人工审核。正式下载仍为上方的 v1.0.0。
+
+[Local regression / 本机回归](docs/design/M11/CANDIDATE.md) · [Build verification / 构建核验](docs/design/M11/BUILD.md)
 
 **Before upgrading**, exit all instances and back up the entire `%LOCALAPPDATA%\SteamPlaytimeAtlas` folder, preserving permissions. Keep `playtime.db` and `playtime.key` together. The key is protected by Windows DPAPI. Restore under the same Windows account on the same PC. An older app cannot open the migrated database. Rolling back requires restoring the complete pre-upgrade backup and loses later changes.
 
