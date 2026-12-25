@@ -8,7 +8,13 @@
 
 1. 将压缩包解压到本机，双击 `PlaytimeAtlas.exe`。默认同步一次，在浏览器打开本机页面。只能读取这台电脑还保留的 Steam 日志，历史可能不完整。如果没有可导入的估算记录，会直接进入「概览」。
 2. 首次出现欢迎页时，核对日期、场次和预计时长，点「全部导入并查看概览」。也可以在「查看游戏 → 自定义选择和日期」调整范围，再按显示的场次数导入。选「稍后再说」可在概览点「继续核对历史」。以后正常双击直接进入概览。
-3. 总时长里重叠的时间只算一次。日期依据不足时，已知时长可只计入总量。仅在能确认整场时差时才选固定 UTC 偏移。需要帮助时，打开导航里的「使用帮助」。
+3. 总时长里重叠的时间只算一次。日期依据不足时，已知时长可只计入总量。仅在能确认整场时差时才选固定 UTC 偏移。需要帮助时，请打开「使用帮助」。宽屏导航固定在左侧，窄屏导航横排在顶部。
+
+### 批量确认估算
+
+1. 打开本机应用的「场次记录」，按游戏或日期筛选。有可直接确认的估算时，点「批量确认」。逐场勾选，或点「全选」选中筛选范围内所有可确认的场次，包括尚未加载的场次。隐藏的短场次不在其中。全选后再点一次可清空。
+2. 点「确认所选」，核对场数、游戏数和扣除重叠后的净增时长。跨出所选日期的场次按整场计入。点「确认计入」才会保存。超过 10,000 场时，按提示分批确认，每批可单独撤销。
+3. 在确认卡点「取消」保留勾选。再点「取消」退出选择并清空勾选。也可以按 Esc 逐层返回。
 
 ### 修改或撤销
 
@@ -42,7 +48,13 @@
 
 1. 將壓縮檔解壓縮到本機，按兩下 `PlaytimeAtlas.exe`。預設會同步一次，在瀏覽器中開啟本機頁面。程式只能讀取這台電腦仍保留的 Steam 記錄檔，歷史可能不完整。若無可匯入的估算紀錄，會直接進入「概覽」。
 2. 首次看到歡迎頁面時，核對日期、場次與預計時數，選擇「全部匯入並檢視總覽」。也可在「檢視遊戲 → 自訂選擇和日期」調整範圍，再依顯示的場次數量匯入。選擇「稍後再說」後，可在概覽按「繼續核對歷史」。日後按兩下程式通常會直接進入概覽。
-3. 總時數只會計算一次重疊的時間。日期依據不足時，已知時數可以只計入總數。只有確定整場時差一致時，才選擇固定 UTC 時差。需要協助時，請開啟導覽列的「使用說明」。
+3. 總時數只會計算一次重疊的時間。日期依據不足時，已知時數可以只計入總數。只有確定整場時差一致時，才選擇固定 UTC 時差。需要協助時，請開啟「使用說明」。寬螢幕的導覽列固定在左側，窄螢幕則橫排在頂端。
+
+### 批次確認估算紀錄
+
+1. 在本機應用程式中開啟「場次紀錄」，依遊戲或日期篩選。有可直接確認的估算紀錄時，按「批次確認」。逐場勾選，或按「全選」選取符合篩選條件且可確認的所有場次，包含尚未載入的場次。已隱藏的短場次不算在內。全選後再按一次可全部取消勾選。
+2. 按「確認所選」，核對場次數、遊戲數及扣除重疊後增加的時數。超出所選日期的場次會計入整場。按「確認計入」才會儲存。超過 10,000 場時，請依提示分批確認，每批可單獨復原。
+3. 在確認卡片上按「取消」會保留勾選。再按「取消」會退出選取模式並清空勾選。也可以按 Esc 逐層返回。
 
 ### 修改或復原
 
@@ -76,7 +88,13 @@
 
 1. Extract the ZIP to a local folder and double-click `PlaytimeAtlas.exe`. By default, the app syncs once and opens a local page in your browser. Only Steam logs still available on this PC can be read. They may cover only part of your history. If there are no eligible estimates, the app opens **Overview**.
 2. When the welcome page appears, check the dates, session count and estimated playtime. Choose **Import all and view overview**. To narrow the selection, open **View games → Choose sessions and dates** and import the displayed number of sessions. If you choose **Maybe later**, select **Resume review** in Overview when ready. Future launches normally open Overview directly.
-3. Overlapping time counts once in the combined total. A known duration can count toward the total even when its date is uncertain. Choose a fixed UTC offset only if it applied to the entire session. For more guidance, open **Help** in the navigation menu.
+3. Overlapping time counts once in the combined total. A known duration can count toward the total even when its date is uncertain. Choose a fixed UTC offset only if it applied to the entire session. Open **Help** from the navigation bar on the left or, on narrow screens, at the top.
+
+### Confirm estimated sessions in bulk
+
+1. In the local app, open **Sessions** and filter by game or date. When estimates are ready to confirm, choose **Confirm in bulk**. Check individual sessions or use **Select all** to include every eligible match, even those that have yet to load. Hidden short sessions stay out of the selection. Select all again to clear it.
+2. Choose **Confirm selected**. Check the session and game counts and the change in total playtime after overlaps are removed. Sessions extending beyond the selected dates count in full. Choose **Confirm and count** to save. For more than 10,000 sessions, confirm one batch at a time. You can undo each batch separately.
+3. Choose **Cancel** on the confirmation card to keep your selection. Choose **Cancel** again to clear it and leave selection mode. Esc takes you back one step at a time.
 
 ### Edit or undo
 
@@ -110,7 +128,13 @@ Use one option at a time after `PlaytimeAtlas.exe` to bypass the startup dialog.
 
 1. ZIP を PC 上のフォルダーに展開し、`PlaytimeAtlas.exe` をダブルクリックします。初期設定では 1 回同期し、ブラウザーでローカルページを開きます。この PC に残っている Steam ログだけを読み取るため、履歴が一部しか残っていない場合があります。取り込める推定記録がなければ「概要」が開きます。
 2. 初回の案内が表示されたら、日付、件数、推定プレイ時間を確認し、「すべて取り込んで概要を表示」を選びます。「ゲームを見る → 対象と日付を選ぶ」で対象を絞り、表示された件数を取り込むこともできます。「後で行う」を選んだ場合は、概要の「確認を再開」から続けられます。以降は通常、概要が直接開きます。
-3. 合計では重複した時間を一度だけ数えます。日付が不確かでも、判明している時間は合計だけに加算できます。固定の UTC 時差を指定するのは、プレイ中ずっと同じ時差だったと確認できる場合に限ります。困ったときはナビゲーションから「使い方」を開いてください。
+3. 合計では重複した時間を一度だけ数えます。日付が不確かでも、判明している時間は合計だけに加算できます。固定の UTC 時差を指定するのは、プレイ中ずっと同じ時差だったと確認できる場合に限ります。困ったときは「使い方」を開いてください。ナビゲーションは横幅が広い画面では左側に固定され、狭い画面では上部に横並びで表示されます。
+
+### 推定記録の一括確定
+
+1. アプリの「プレイ記録」でゲームや日付を絞り込みます。確定できる推定記録があるときは「一括確定」を選びます。1 件ずつチェックするか、「すべて選択」で条件に合う確定可能な記録をまとめて選びます。まだ読み込まれていない記録も対象です。非表示にした短い記録は含まれません。すべて選択した状態でもう一度押すと選択を解除できます。
+2. 「選択した記録を確認」を押し、記録の件数、ゲーム数、重複を除いた合計プレイ時間の増加分を確認します。選択した日付の範囲を超える記録は全体が集計されます。「確定して集計」で保存します。10,000 件を超える場合は案内に従って分けて確定します。取り消しも同じ単位で行えます。
+3. 確認画面で「キャンセル」を押すと選択を保ったまま戻ります。もう一度「キャンセル」を押すと選択を解除して選択モードを終了します。Esc キーでも 1 段階ずつ戻れます。
 
 ### 時刻の変更と取り消し
 

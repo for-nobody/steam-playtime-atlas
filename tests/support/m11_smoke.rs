@@ -11,6 +11,13 @@ use std::path::PathBuf;
 const LOG: &[u8] = b"[2024-06-10 14:00:00] AppID 81000101 adding PID 99410001\r\n\
     [2024-06-10 15:30:00] AppID 81000101 no longer tracking PID 99410001\r\n\
     [2024-06-10 15:30:00] Remove 81000101 from running list\r\n";
+// Added after first-run import, with ten minutes of overlap between games.
+const EXTRA: &[u8] = b"[2024-06-11 09:00:00] AppID 81000102 adding PID 99410002\r\n\
+    [2024-06-11 09:10:00] AppID 81000103 adding PID 99410003\r\n\
+    [2024-06-11 09:20:00] AppID 81000102 no longer tracking PID 99410002\r\n\
+    [2024-06-11 09:20:00] Remove 81000102 from running list\r\n\
+    [2024-06-11 09:40:00] AppID 81000103 no longer tracking PID 99410003\r\n\
+    [2024-06-11 09:40:00] Remove 81000103 from running list\r\n";
 
 struct Product {
     exe: PathBuf,
@@ -223,24 +230,103 @@ fn launch(exe: &Product, f: &vault::Fixture, page: &Page, mode: &str) -> io::Res
         "P7 mode={mode} closed_ms={} listening=0 dispatch_ms={dispatch} launches=1",
         stopped - closed
     );
-    assert_eq!(fs::read(f.0.path(C)?)?, LOG);
+    let expected = if matches!(mode, "batch" | "revert") {
+        [LOG, EXTRA].concat()
+    } else {
+        LOG.to_vec()
+    };
+    assert_eq!(fs::read(f.0.path(C)?)?, expected);
     Ok(())
 }
 
-fn verify_store(f: &vault::Fixture, saved: bool) -> u64 {
+fn verify_batch(db: &mut Store, undo: bool) {
+    use domain::TimeSource::{Estimated, UserConfirmed};
+    use schema::history::Operation::{Replace, Undo};
+    const GROUP: &str =
+        "SELECT action,reverses,members,result_version FROM review_batches WHERE batch_no=?";
+    const MEMBERS: &str = "SELECT session_id FROM review_members WHERE batch_no=? AND revision_no=? ORDER BY session_id";
+    let version = i64::try_from(db.state().unwrap().data_version).unwrap();
+    let mut members = Vec::new();
+    for batch in 2..=2 + i64::from(undo) {
+        let actual: (i64, Option<i64>, i64, i64) = db
+            .test_connection()
+            .query_row(GROUP, [batch], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .unwrap();
+        let expected = if batch == 2 {
+            (1, None, 2, version - i64::from(undo))
+        } else {
+            (3, Some(2), 2, version)
+        };
+        assert_eq!(actual, expected);
+        let ids = db
+            .test_connection()
+            .prepare(MEMBERS)
+            .unwrap()
+            .query_map([batch, batch - 1], |r| r.get::<_, [u8; 16]>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(ids.len(), 2);
+        if batch == 2 {
+            members = ids;
+        } else {
+            assert!(ids == members);
+        }
+    }
+    for id in members {
+        let (head, current) = db.current_session(id).unwrap();
+        assert_eq!(head, 1 + i64::from(undo));
+        let first = db.revision(id, 1).unwrap();
+        assert_eq!(first.operation, Replace);
+        for endpoint in [&first.before.start, &first.before.end] {
+            assert!(endpoint.as_ref().unwrap().source == Estimated);
+        }
+        for endpoint in [&first.after.start, &first.after.end] {
+            assert!(endpoint.as_ref().unwrap().source == UserConfirmed);
+        }
+        if undo {
+            let second = db.revision(id, 2).unwrap();
+            assert_eq!(second.operation, Undo);
+            assert!(second.before == first.after && second.after == first.before);
+            assert!(current == first.before);
+        } else {
+            assert!(current == first.after);
+        }
+    }
+}
+
+fn verify_store(f: &vault::Fixture, mode: &str) -> u64 {
     let mut db = Store::open_read_only(&f.parent()).unwrap();
     assert_eq!(db.display().unwrap().guide, 3);
     assert_eq!(db.launch_mode().unwrap(), 0);
     assert_eq!(db.resident_preferences().unwrap(), (false, false));
-    assert_eq!(writer::count(&mut db, "sessions"), 1);
-    assert_eq!(writer::count(&mut db, "review_batches"), 1);
+    let saved = mode == "save";
+    let extra = match mode {
+        "save" | "undo" => 0,
+        "batch" => 1,
+        "revert" => 2,
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        writer::count(&mut db, "sessions"),
+        if extra > 0 { 3 } else { 1 }
+    );
+    assert_eq!(writer::count(&mut db, "review_batches"), 1 + extra);
+    assert_eq!(writer::count(&mut db, "review_members"), 1 + 2 * extra);
     let rev = if saved { 2 } else { 3 };
-    assert_eq!(writer::count(&mut db, "revisions"), rev);
+    assert_eq!(writer::count(&mut db, "revisions"), rev + 2 * extra);
+    if extra > 0 {
+        verify_batch(&mut db, extra == 2);
+    }
     let id = db
         .test_connection()
-        .query_row("SELECT session_id FROM sessions", [], |r| {
-            r.get::<_, [u8; 16]>(0)
-        })
+        .query_row(
+            "SELECT session_id FROM review_members WHERE batch_no=1",
+            [],
+            |r| r.get::<_, [u8; 16]>(0),
+        )
         .unwrap();
     let (head, current) = db.current_session(id).unwrap();
     assert_eq!(head, rev);
@@ -266,6 +352,44 @@ fn verify_store(f: &vault::Fixture, saved: bool) -> u64 {
     db.state().unwrap().data_version
 }
 
+fn cycle(exe: &Product, f: &mut vault::Fixture, page: &Page, batch: bool) -> io::Result<()> {
+    let data = lifecycle::data_directory(&f.parent());
+    let (modes, copy, offline) = if batch {
+        (["batch", "revert"], "work/confirmed.html", "batch-offline")
+    } else {
+        (["save", "undo"], "work/saved.html", "offline")
+    };
+    let mut versions = Vec::new();
+    for mode in modes {
+        launch(exe, f, page, mode)?;
+        let before = verify_store(f, mode);
+        versions.push(before);
+        let encrypted = fs::read(data.join("playtime.db"))?;
+        assert!(!encrypted.starts_with(b"SQLite format 3\0"));
+        assert!(data.join("playtime.key").is_file());
+        exe.run(f, "--verify", "VERIFY_OK\n")?;
+        // Removing just our synthetic report proves the CLI recreated it.
+        fs::remove_file(&page.0)?;
+        exe.run(f, "--report", "")?;
+        assert_eq!(verify_store(f, mode), before);
+        assert!(fs::read(data.join("playtime.db"))? == encrypted);
+        let published = fs::read(&page.0)?;
+        if mode == modes[0] {
+            f.0.write(copy, &published)?;
+        }
+        println!(
+            "M11 product {mode} verify=ok rebuild_bytes={} version={before}",
+            published.len()
+        );
+    }
+    assert_eq!(versions[1], versions[0] + 1);
+    let copy = f.0.path(copy)?;
+    let reply = browser(json!({"mode":offline, "file":page.0, "copy":copy, "versions":versions}))?;
+    assert!(reply.is_empty());
+    assert_eq!(verify_store(f, modes[1]), versions[1]);
+    f.0.check_sentinel()
+}
+
 #[test]
 fn isolated_product() -> io::Result<()> {
     let exe = Product::selected()?;
@@ -284,37 +408,10 @@ fn isolated_product() -> io::Result<()> {
         exe.reject(&f, case)?;
         assert!(!data.exists());
     }
-    let mut versions = Vec::new();
-    for mode in ["save", "undo"] {
-        launch(&exe, &f, &page, mode)?;
-        let saved = mode == "save";
-        let before = verify_store(&f, saved);
-        versions.push(before);
-        let encrypted = fs::read(data.join("playtime.db"))?;
-        assert!(!encrypted.starts_with(b"SQLite format 3\0"));
-        assert!(data.join("playtime.key").is_file());
-        exe.run(&f, "--verify", "VERIFY_OK\n")?;
-        // Removing just our synthetic report proves the CLI recreated it.
-        fs::remove_file(&page.0)?;
-        exe.run(&f, "--report", "")?;
-        assert_eq!(verify_store(&f, saved), before);
-        assert!(fs::read(data.join("playtime.db"))? == encrypted);
-        let published = fs::read(&page.0)?;
-        if saved {
-            f.0.write("work/saved.html", &published)?;
-        }
-        println!(
-            "M11 product {mode} verify=ok rebuild_bytes={} version={before}",
-            published.len()
-        );
-    }
-    assert_eq!(versions[1], versions[0] + 1);
-    let copy = f.0.path("work/saved.html")?;
-    let reply =
-        browser(json!({"mode":"offline", "file":page.0, "copy":copy, "versions":versions}))?;
-    assert!(reply.is_empty());
-    assert_eq!(verify_store(&f, false), versions[1]);
-    f.0.check_sentinel()?;
+    cycle(&exe, &mut f, &page, false)?;
+    f.0.append(C, EXTRA)?;
+    cycle(&exe, &mut f, &page, true)?;
+    println!("M11J1 smoke eligible=2,0,2 members=2 undo=2 offline=2");
     Store::open_write(&f.parent())
         .unwrap()
         .set_launch_mode(2)

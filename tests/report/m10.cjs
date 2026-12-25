@@ -62,7 +62,95 @@ async function scale(url){
         data=await api('snapshot',{},a);
         assert(data.sessions.every((x,i)=>Number(x.parent)===(step===1||i%2?2:4)));
     }
+    for(const n of [191,192,193]){
+        const items=data.sessions.slice(0,n).map(x=>[x.handle,x.parent,1]);
+        await chunks(a,items);
+        const p=await api('review',{action:'confirm'},a);
+        assert.equal(p.after.global,String(60000000*n));
+        const save=await api('commit',pair(p),a);
+        const u=await api('review',{action:'undo',group:Number(save.object)-1},a);
+        assert.equal(u.after.global,'0');
+        await api('commit',pair(u),a);
+        const next=await api('snapshot',{},a);
+        assert(next.sessions.every((s,i)=>Number(s.parent)===Number(data.sessions[i].parent)+(i<n?2:0)));
+        data=next;
+    }
     await api('close',{},a);await api('close',{},b);
+}
+async function concurrent(p){
+    const click=s=>p.locator(s).first().click();
+    const preview=async()=>{
+        await click('.confirm-selected');
+        await p.locator('.save-review:enabled').waitFor();
+        return p.locator('.batch-summary').innerText();
+    };
+    const save=async()=>{
+        await click('.save-review');await p.locator('.review').waitFor({state:'detached'});
+    };
+    const undo=async()=>{await p.locator('.review-result button').nth(2).click();await save();};
+    await p.locator('select:has(option[value=custom])').selectOption('custom');
+    for(const field of await p.locator('.record-filters input[type=date]').all())await field.fill('2032-06-10');
+    await click('.select-all');
+    assert.match(await p.locator('.selection-count').innerText(),/2 场/);
+    assert.match(await preview(),/1 小时/);
+    assert.match(await p.locator('.batch-crossing').innerText(),/2 场/);
+    await click('.review-cancel');
+    await p.locator('.record-filters input[type=date]').last().fill('2032-06-11');
+    // Delay a genuine two-member response until the player has closed the
+    // card and is checking Z alone. A late response must never enable Z.
+    await click('.pick-session[data-row="1"]');await click('.pick-session[data-row="2"]');
+    const pending=Promise.withResolvers(),release=Promise.withResolvers();
+    await p.route('**/review',async route=>{
+        const response=await route.fetch();
+        pending.resolve();
+        await release.promise;
+        await route.fulfill({response});
+    },{times:1});
+    await click('.confirm-selected');await pending.promise;
+    assert(await p.locator('.save-review').isDisabled());
+    await click('.review-cancel');await click('.select-all');await click('.select-all');
+    await click('.pick-session[data-row="3"]');
+    const late=p.waitForResponse(r=>r.url()===origin+'/review');
+    await click('.confirm-selected');release.resolve();await late;
+    await p.locator('.save-review:enabled').waitFor();
+    assert.match(await p.locator('.batch-summary').innerText(),/累计游玩时长不变/);
+    await click('.review-cancel');
+    assert.match(await preview(),/累计游玩时长不变/);
+    assert.equal(await p.locator('.batch-crossing').count(),0);
+    await save();assert.equal(await ask('revisions'),'1');
+    await undo();assert.equal(await ask('revisions'),'2');
+    await click('.toggle-batch');await click('.select-all');
+    // A transient preview failure must leave all three selected and never enable a write.
+    await p.route('**/review',route=>route.abort(),{times:1});
+    await click('.confirm-selected');await p.locator('.retry-review').waitFor();
+    assert.equal(await p.locator('.batch-summary').textContent(),'');
+    assert(await p.locator('.save-review').isDisabled());
+    await click('.retry-review');await p.locator('.save-review:enabled').waitFor();
+    assert.match(await p.locator('.batch-summary').innerText(),/1 小时/);
+    assert.equal(await p.locator('.batch-crossing').count(),0);
+    await ask('concurrent');await click('.save-review');await p.locator('.retry-review').waitFor();
+    assert(await p.locator('.save-review').isDisabled());
+    assert.equal(await ask('revisions'),'2');
+    await click('.retry-review');await p.locator('.review').waitFor({state:'detached'});
+    assert.match(await p.locator('.selection-count').innerText(),/3 场/);
+    assert.match(await preview(),/45 分/);
+    let commits=0;
+    p.on('request',r=>{if(r.url()===origin+'/commit')commits++;});
+    await p.locator('.save-review').evaluate(b=>{b.click();b.click();});
+    await p.locator('.review').waitFor({state:'detached'});
+    assert.equal(commits,1);
+    assert.equal(await ask('revisions'),'5');
+    assert.equal(await p.locator('.toggle-batch').count(),0);
+    await undo();assert.equal(await ask('revisions'),'8');
+    await click('.toggle-batch');await click('.select-all');
+    await ask('new');
+    await p.getByRole('button',{name:require('../../src/messages.json')['ui.RefreshRecords'][0],exact:true}).click();
+    await p.locator('.pick-session').nth(3).waitFor();
+    assert.equal(await p.locator('.pick-session:checked').count(),3);
+    assert(await p.locator('.select-all').evaluate(e=>e.indeterminate));
+    await click('.exit-batch');
+    assert.equal(await p.locator('.toggle-batch').count(),1);
+    console.error('M11J1 Q2 crossing=2 zero=0 Q3 stale=0 net=2700 revisions=8');
 }
 async function matrix(p,file){
     const click=s=>p.locator(s).first().click();
@@ -99,7 +187,7 @@ async function matrix(p,file){
             assert.equal(await page.locator('.fill-calendar').count(),0);
             return page;
         };
-        await click('.pick-filter');await click('.review-preview');
+        await click('.select-all');await click('.confirm-selected');await click('.batch-details>summary');
         assert.equal(await p.locator('.review-basis').inputValue(),'2');
         assert.match(await p.locator('.review-basis option:checked').innerText(),/E\. Australia Standard Time/);
         await save();
@@ -112,12 +200,36 @@ async function matrix(p,file){
         await undo();
 
         // Simulate the previous preview's total-only records and open a new editor.
-        await records();await click('.pick-filter');await click('.review-preview');
+        await records();await click('.select-all');await click('.confirm-selected');await click('.batch-details>summary');
         await p.locator('.review-basis').selectOption('0');
-        await p.locator('.save-review').waitFor();
-        assert.match(await p.locator('.save-review').innerText(),/仅计入总时长/);
+        await p.locator('.save-review:enabled').waitFor();
+        assert.match(await p.locator('.calendar-choice').innerText(),/仅计入总时长/);
         await save();
         const old=exportData().sessions.map(s=>s.versions.at(-1));
+        // Single-session date allocation uses a single scrolling surface and a
+        // reachable action bar, including when the viewport is shorter than the form.
+        await p.locator('select:has(option[value=estimated])').selectOption('all');
+        await click('.session-toggle');await click('.expanded details:has(.calendar-basis)>summary');
+        await click('.calendar-basis');await p.locator('.review .save-review:enabled').waitFor();
+        for(const width of [860,360]){
+            await p.setViewportSize({width,height:540});
+            const panel=p.locator('dialog.review');
+            const fits=await panel.evaluate(d=>{
+                const inside=e=>e.left>0&&e.right<innerWidth&&e.top>=0&&e.bottom<=innerHeight;
+                const body=d.querySelector('.review-body'),box=d.getBoundingClientRect();
+                const heading=d.querySelector('h2').getBoundingClientRect();
+                const actions=d.querySelector('.edit-actions').getBoundingClientRect();
+                body.scrollTop=body.scrollHeight;
+                const ok=inside(box)&&heading.left>=box.left+10&&heading.top>=box.top+10&&
+                    body.scrollWidth<=body.clientWidth+1&&body.getBoundingClientRect().bottom<=actions.top+1&&
+                    [...d.querySelectorAll('.edit-actions button')].every(b=>inside(b.getBoundingClientRect()));
+                body.scrollTop=0;
+                return ok;
+            });
+            assert(fits);
+        }
+        await click('.review-cancel');await p.setViewportSize({width:1280,height:720});
+        assert.equal(await ask('revisions'),'6');
         const prior=await offline();
         await prior.locator('.calendar-coverage summary').click();
         assert.match(await prior.locator('.allocation').innerText(),/2 小时[\s\S]+PlaytimeAtlas\.exe/);
@@ -153,30 +265,35 @@ async function matrix(p,file){
         return;
     }
     if(mode==='s3'){
-        const n=async count=>assert.match(await p.locator('.selection-count').innerText(),new RegExp(' '+count+'$'));
-        await click('.pick-page');await n(8);
+        const n=async count=>assert.match(await p.locator('.selection-count').innerText(),new RegExp(' '+count+'\\b'));
+        assert.equal(await p.locator('.pick-session').count(),8);
+        for(const row of await p.locator('.pick-session').all())await row.check();
+        await n(8);
         await click('.load-records');await p.locator('.pick-session').last().check();await n(9);
         await p.locator('select:has(option[value=old])').selectOption('old');await n(9);
         await p.locator('nav .nav-item').nth(3).click();
         await p.locator('select.language').selectOption('3');
         await p.locator('.heading .icon').click();await n(0);
-        await click('.pick-filter');await n(13);
+        await click('.select-all');await n(13);
         await click('.record-filters summary');
         await p.locator('select:has(option[value="5"]):has(option[value="300"])').selectOption('5');
-        await click('.pick-filter');await n(11);
+        await n(0);await click('.select-all');await n(11);
         await p.locator('select:has(option[value=custom])').selectOption('custom');
         await p.locator('input[type=date]').first().fill('2032-06-11');
-        await click('.pick-filter');await n(7);
-        await click('.pick-all');await n(13);
-        await click('.review-preview');
-        assert.match(await p.locator('.review-match').innerText(),/13/);
-        await p.locator('.save-review').waitFor();
+        await n(0);await click('.select-all');await n(7);
+        await click('.clear-filters');await n(0);
+        await click('.select-all');await n(13);
+        await click('.confirm-selected');
+        assert.match(await p.locator('.review h2').innerText(),/13/);
+        await p.locator('.save-review:enabled').waitFor();
         await click('.review-cancel');
         await p.locator('.archive-item').nth(1).click();
         await p.locator('select:has(option[value=estimated])').selectOption('estimated');
-        await click('.pick-game');await n(7);
+        await click('.select-all');await n(7);
         return;
     }
+    if(mode==='j1')return concurrent(p);
+    await click('.exit-batch');
     await click('.session-toggle');
     await click('.accept-estimate');
     await p.locator('.save-review').waitFor();
@@ -193,12 +310,15 @@ async function matrix(p,file){
     await p.locator('.review-result .warn').filter({hasText:'离线报告'}).waitFor({state:'detached'});
     await p.locator('.review-result button').nth(2).click();await click('.save-review');
     await p.locator('dialog').waitFor({state:'detached'});
-    await click('.pick-filter');await click('.review-preview');
+    await click('.toggle-batch');await click('.select-all');await click('.confirm-selected');
+    await click('.batch-details>summary');
     await p.locator('.review-basis').selectOption('1');
-    await p.locator('.save-review').waitFor();
+    await p.locator('.save-review:enabled').waitFor();
     await ask('stale');await click('.save-review');
     await p.waitForFunction(()=>document.querySelector('.review .edit-error')?.textContent.length);
-    await click('.preview-review');await p.locator('.save-review').waitFor();
+    await click('.retry-review');await p.locator('dialog').waitFor({state:'detached'});
+    await click('.confirm-selected');await click('.batch-details>summary');
+    await p.locator('.review-basis').selectOption('1');await p.locator('.save-review:enabled').waitFor();
     await click('.save-review');await p.locator('dialog').waitFor({state:'detached'});
     // Q2 has three new confirmation revisions. Neither these nor their
     // batch reversals may be presented as a player's manual time edit.
@@ -307,14 +427,17 @@ async function languages(cfg){
                 const png=await p.evaluate(()=>document.querySelector('.swatch canvas').toDataURL().split(',')[1]);
                 await p.locator('input[type=file]').setInputFiles({name:'color.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
                 await p.waitForFunction(()=>document.querySelector('.wall-status').dataset.state==='ui.ImageAppliedToThisPageOnly');
-                await click('.menu');await p.keyboard.press('Escape');offsets.push(await marker(p,cdp));
-                await click('.menu');await nav(0);
+                assert.equal(await p.locator('.brand button,header .menu').count(),0);
+                assert.equal(await p.locator('nav .nav-item span:visible').count(),4);
+                await p.locator('header .help-open').press('Enter');await p.keyboard.press('Escape');
+                await p.locator('header .help-open:focus').waitFor();offsets.push(await marker(p,cdp));
+                await nav(0);
                 if(local){
-                    await click('.overview-estimates');await click('.pick-filter');
-                    await click('.review-preview');
+                    await click('.overview-estimates');await click('.toggle-batch');await click('.select-all');
+                    await click('.confirm-selected');await click('.batch-details>summary');
                     const reason='XXGame B {count} <&> 日本語';
                     await p.locator('dialog textarea').fill(reason);
-                    await p.locator('.save-review').waitFor();
+                    await p.locator('.save-review:enabled').waitFor();
                     await p.locator('dialog .language').selectOption(String((i+1)%4+1));
                     assert.equal(await p.locator('dialog textarea').inputValue(),reason);
                     const hr=messages['ui.h'][(i+1)%4];

@@ -1,5 +1,7 @@
 # M10 · 让第一次打开报告的用户就能核对历史
 
+本目录保留未公开的 v1.1.0 候选设计。M10G 已暂缓归档。v1.1.1 的启动与批量确认分别见[本机交互](../M11/INTERACTION.md)和[批量确认决议](../M11/BATCH_CONFIRMATION.md)。升级与备份请看[四语指南](../M11/QUICKSTART.md)。
+
 **目标版本**　Steam Playtime Atlas 1.1.0　·　**平台**　Windows 11 x64　·　**性质**　原始产品要求，实际实施、验收与停止点见[任务索引](../../tasks/README.md)。
 
 [任务入口](../../tasks/README.md) · [第 2 版启动与背景专项](STARTUP_AND_BACKGROUND.md) · [数据与写入](ENGINEERING.md) · [四语界面](I18N.md) · [验收场景](VALIDATION.md) · [构建与发布](RELEASE.md)

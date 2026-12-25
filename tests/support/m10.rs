@@ -450,6 +450,14 @@ fn browser(case: &str) -> io::Result<()> {
                         .unwrap();
                     "ok".into()
                 }
+                "concurrent" => {
+                    let mut n = row(6, 0, 5400 * US, 6300 * US);
+                    n.values.start.as_mut().unwrap().source = TimeSource::Observed;
+                    n.values.end.as_mut().unwrap().source = TimeSource::Observed;
+                    w.append_original(&n).unwrap();
+                    "ok".into()
+                }
+                "revisions" => writer::count(&mut w, "revisions").to_string(),
                 "stale" => {
                     epoch += 1;
                     "ok".into()
@@ -520,7 +528,7 @@ fn browser(case: &str) -> io::Result<()> {
             "s3" | "wall" | "authority" | "preferences" => 0,
             "languages" => 32,
             "calendar" => 12,
-            "s4" => 6144,
+            "s4" => 6144 + 2 * (191 + 192 + 193),
             _ => 8,
         }
     );
@@ -551,6 +559,10 @@ fn m10e_authority() -> io::Result<()> {
 #[test]
 fn m10b_live_review() -> io::Result<()> {
     browser("q2")
+}
+#[test]
+fn m11j1_concurrent() -> io::Result<()> {
+    browser("j1")
 }
 #[test]
 fn m10c_selection() -> io::Result<()> {

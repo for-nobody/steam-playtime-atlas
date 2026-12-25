@@ -1,6 +1,6 @@
 # M11 · v1.1.1 回归与发布手册
 
-从公开版 v1.0.0 直接升级到 v1.1.1。跳过 v1.1.0 的标签、草稿与正式发布。保留内部候选库兼容测试和 M10G 原归档。以下命令描述 M11H 要实现的入口，在对应卡片就绪后分段执行。旧版驱动锁定历史版本，只用于参考。
+从公开版 v1.0.0 直接升级到 v1.1.1。跳过 v1.1.0 的标签、草稿与正式发布。保留内部候选库兼容测试和 M10G 原归档。第 1.2 节记录本次人工审核包的特殊流程，第 4 节说明正式发布及核验。旧版驱动锁定历史版本，只用于参考。
 
 ## 1　M11H 交付准备
 
@@ -29,6 +29,16 @@
 | P1～P4 | m11b_welcome、m11b_large、m11a_processed_v01_opens_once_and_cancels_without_revisions、browser.cjs | 默认单次、导入、补填、返回与帮助，保留数据库对照 |
 | P5～P7 | m11g_standalone_process_reclaims_last_tab、m11_smoke::isolated_product、m11a_03_idle_and_absolute_clock | 只读、两标签、丢包、超时和按需成品进程。无头浏览器与产品资源分记 |
 | P8 | m11g_dialog_layout_and_keys、m11g_unshown_menu_order_and_dispatch、tests/support/m11_entry.rs | Win32 结构与键位、按偏好派发、只读与取消。原生窗口人工操作单列 |
+
+### 1.2　发布前增量 M11J1
+
+[批量确认决议](BATCH_CONFIRMATION.md) 优先。旧 I、J 卡和原 220 项清单仅用于历史对照。新批次执行以下步骤，保留新旧两套回执。任务卡、归档记录和独立交接文档不参与编译。
+
+1. 先实测五项界面修正、日常与首次流程。运行 `m10::m11j1_concurrent` 和 `m10_startup::m11_batch` 下五个用例，保留 S3、S4、四语、权限和故障对照。边界覆盖 191、192、193、1,024、2,048、10,000 和 10,001 场。筛选内全选只选当前有权确认的估算，详情自动计算净增，每批单独保存和撤销。
+2. 在 Windows 本机按第 2 节完整执行 check、test、record。验证本次 224 项输入、59 个必需用例和两个专项组。新候选产生独立的 `m11-j1-test.json`、`m11-j1-record.json`、`m11-j1-inputs.sha256`。
+3. 本次不提交源码。在同一候选环境执行 `node scripts/m11-release.cjs freeze-j1`。仅允许基准 28da88d、空暂存区以及审查内的变更和新增项。逐项对照原清单及本次实测清单，向仓库外独立目录复制原始字节，输出 `CANDIDATE_INPUTS_J1.sha256`。任何清单或输入漂移都应停止并核查。
+4. 按第 3 节切换到从未存在的外部目标，将本次构建命令换成 `node scripts/m11-release.cjs build-j1`。编译器从封存副本读取，保留路径裁剪和全部正式检查。继续执行 notices、封包、audit 和 smoke，以解包 EXE 复测新增入口、确认、撤销和离线副本。见[新候选](CANDIDATE_J1.md)及[新构建](BUILD_J1.md)。
+5. J1 在交付本地包后停止，等待人工审核。维护者审核通过并授权后才执行 M11K。先在原基准、空暂存区执行 audit，再将实际发行提交的每项输入与封存副本和清单比对，并重新核对两份资产、标签和草稿。原基准提交不含 J1。常规 build 仍要求已提交的发行来源。
 
 ## 2　M11I 本机无虚拟机回归
 

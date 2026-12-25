@@ -125,6 +125,18 @@ const fs=require('node:fs');
         }
         if(kind==='large')p.setDefaultTimeout(60000);
         await find('.edit-bar[data-mode=guide]').waitFor();
+        await find('.welcome-band .logo').waitFor();
+        const marks=await p.locator('header .brand .logo,.welcome-band .logo').evaluateAll(nodes=>nodes.map(mark=>({
+            hidden:mark.getAttribute('aria-hidden'),transform:getComputedStyle(mark).transform,
+            bars:[...mark.children].map(bar=>{
+                const css=getComputedStyle(bar);
+                return [css.width,css.height,css.backgroundImage,css.opacity];
+            })
+        })));
+        assert.equal(marks.length,2);
+        assert.equal(marks[0].hidden,'true');
+        assert.equal(marks[0].bars.length,3);
+        assert.deepEqual(marks[1],marks[0]);
         const ready=async()=>find('.start-review:enabled').waitFor();
         const advanced=async()=>{
             await click('.guide-card details>summary');
@@ -177,7 +189,7 @@ const fs=require('node:fs');
                 await advanced();
                 assert.equal(await find('.welcome-offset').isChecked(),false);
                 if(kind==='partial'){
-                    await click('.clear-ready');await click('.pick-session');
+                    await click('.welcome-choices .select-all');await click('.pick-session');
                 }
                 await click('.welcome-offset');await ready();
                 assert.match(await find('.welcome-body .warn').textContent(),/^$/);

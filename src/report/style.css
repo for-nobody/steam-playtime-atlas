@@ -47,9 +47,10 @@ summary,.link{color:var(--accent);font-weight:550}
 .logo i{background:linear-gradient(#827aff,#197ed1);width:6px;height:22px;border-radius:1.5px}
 .logo i:first-child{height:13px;align-self:end;opacity:.75}
 .logo i:last-child{height:15px}
+.welcome-band .logo{position:relative;flex:none;isolation:isolate;margin-inline:7px}
+.welcome-band .logo::before{content:"";position:absolute;inset:-7px;z-index:-1;transform:skew(17deg);border-radius:9px;background:white}
 .privacy{font-size:12px;color:var(--sub);margin-left:4px}
 .offline-label{display:block;color:var(--fg);font-weight:600}
-.menu{display:none}
 nav{padding:5px 8px 8px;gap:4px}
 .nav-item{font-size:14px;position:relative;padding:8px 12px;min-height:36px}
 .nav-item:last-child{margin-left:auto}
@@ -77,9 +78,7 @@ footer summary{font-weight:400}
 details[open]>:not(summary){animation:appear .16s}
 @media(min-width:1000px){
  body{--rail:202px;padding-left:var(--rail)}
- body.collapsed{--rail:62px}
  header{position:fixed;inset:0 auto 0 0;width:var(--rail);background:rgb(var(--surface) / .44);padding:9px 4px;border-right:1px solid var(--edge)}
- .menu{display:inline-flex;padding:5px}
  .brand{padding:6px 8px 16px}
  .privacy{width:100%;margin:4px}
  nav{flex-direction:column;align-items:stretch;gap:7px}
@@ -87,10 +86,6 @@ details[open]>:not(summary){animation:appear .16s}
  .nav-item:last-child{margin:0}
  .nav-item[aria-current=page]::after{inset:0 auto 0 0;margin:auto 0;width:3px;height:18px;animation-name:mark-vertical}
  @keyframes mark-vertical{from{transform:scaleY(.2)}}
- .collapsed .nav-item span,.collapsed .brand strong,.collapsed .logo{display:none}
- .collapsed .brand{padding:5px}
- .collapsed .privacy{font-size:11px;writing-mode:vertical-lr;width:auto}
- .collapsed .nav-item{justify-content:center}
  main,footer{padding-left:22px;padding-right:22px}
 }
 @media(max-width:560px){
@@ -316,7 +311,7 @@ details[open]>:not(summary){animation:appear .16s}
  .session-toggle span:empty{display:none}
 }
 @media(max-width:680px){
- .archive-nav{position:static;padding:4px}
+ .archive-nav{position:relative;top:auto;padding:4px}
  .game-picker{display:flex;width:100%;justify-content:start}
  .game-picker[aria-expanded=false]+.archive-options{display:none}
  .archive-options{padding:4px}
@@ -346,7 +341,8 @@ details[open]>:not(summary){animation:appear .16s}
 .custom-wall .hero :is(.row,.meta){color:var(--fg)}
 .custom-wall.protect .card.hero{box-shadow:inset 0 0 0 2000px rgb(var(--surface)/.34),0 1px 6px #0001}
 .illuminated #light{background:radial-gradient(240px circle at var(--px) var(--py),rgb(255 255 255 / calc(.23 * var(--glow))),transparent)}
-.lit:is(.card,.field,.nav-item){position:relative}
+/* The light border needs a containing block, but must preserve sticky cards. */
+:where(.lit:is(.card,.field,.nav-item)){position:relative}
 .lit:is(.card,.field,.nav-item):before{content:"";position:absolute;pointer-events:none;inset:-1px;z-index:2;border-radius:inherit;padding:1px;background:radial-gradient(135px circle at var(--x) var(--y),rgb(255 255 255/var(--shine)),transparent);mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
 
 .lit:is(h1,h2,strong,.large){text-shadow:0 0 5px rgb(255 255 255 / calc(.34 * var(--shine)))}
@@ -378,7 +374,6 @@ details[open]>:not(summary){animation:appear .16s}
 @media(min-width:1000px){
  header:not(.welcoming header){display:flex;flex-direction:column;overflow-y:auto}
  header>.help-open{margin:auto auto 8px 8px}
- .collapsed header>.help-open{margin:0 auto;padding-inline:2px}
 }
 @media(max-width:999px){
  header>.help-open{display:block;margin:0 8px 4px auto;min-height:28px;padding-block:3px}
@@ -394,6 +389,7 @@ output{color:var(--sub)}
 @media(max-width:650px){.swatches{grid-template-columns:repeat(2,minmax(0,1fr))}.materials{grid-template-columns:minmax(0,1fr)}}
 @media(forced-colors:active){
  #wall,#light,.art{display:none}
+ .logo i{forced-color-adjust:none;background:CanvasText}
  .card,button,select,input,.tile{border:1px solid CanvasText}
  .piece,.fill{background:Highlight!important}
  [aria-current=page],[aria-pressed=true]{outline:2px solid Highlight}

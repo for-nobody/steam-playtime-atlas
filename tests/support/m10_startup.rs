@@ -7,6 +7,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use timing::clock;
+#[path = "m11_batch.rs"]
+mod m11_batch;
 #[path = "m11_entry.rs"]
 mod m11_entry;
 #[path = "v01.rs"]

@@ -11,6 +11,7 @@ function lock(message=t('browse.expired')){
     document.body.replaceChildren();
     const main=document.createElement('main');
     main.textContent=message;main.tabIndex=-1;document.body.append(main);main.focus();
+    return main;
 }
 async function post(path,body={},keepalive=false,operation=null){
     const issued=auth;
@@ -23,6 +24,12 @@ async function post(path,body={},keepalive=false,operation=null){
     const sent=Date.now();
     const r=await fetch('/'+path,{method:'POST',mode:'same-origin',credentials:'omit',redirect:'error',
         cache:'no-store',headers,keepalive,body:JSON.stringify(body),signal:keepalive?undefined:AbortSignal.timeout(17000)});
+    // Only the terminal acknowledgement may arrive after local revocation.
+    // It carries no records, renewal, token or authority to resume browsing.
+    if(path==='close'){
+        if(!r.ok||(await r.json()).closed!==true)throw Error('CLOSE');
+        return;
+    }
     if(closed||issued!==auth)throw Error('EXPIRED');
     if(r.status===401){
         // A request started before the guide handoff can finish after revocation.
@@ -94,8 +101,16 @@ function attach({el,box,button,span,endpointText,offsetText,showRecords,refresh,
     countdown.setAttribute('role','timer');
     const exit=button(t('browse.end'),async()=>{
         exit.disabled=true;
-        try{await transitions;await post('close');auth=null;lock(t('browse.ended'));}
-        catch{lock(tr('ui.CloseUnconfirmedEndAllEditingFromT'));}
+        await transitions;
+        if(closed)return;
+        // Revoke locally as soon as the authenticated close has been sent.
+        // An in-flight probe may fail when the listener drops its last tab.
+        const acknowledgement=post('close',{},true);
+        auth=null;
+        const status=lock(t('browse.ending'));
+        status.setAttribute('role','status');
+        try{await acknowledgement;status.textContent=t('browse.ended');}
+        catch{status.textContent=tr('ui.CloseUnconfirmedEndAllEditingFromT');}
     },'end-session');
     const reload=button(tr('ui.RefreshRecords'),async()=>{
         reload.disabled=true;

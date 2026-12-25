@@ -252,9 +252,24 @@ async function flows(b,url,copy){
     await mark('pending');
     await field(p,'列表状态').selectOption('pending');
     await row(p).click();
+    const checkCorners=async page=>{
+        const corners=await page.locator('.session .inline-editor').evaluate(panel=>{
+            panel.scrollIntoView({block:'end'});
+            const bar=panel.querySelector(':scope > .edit-actions');
+            const frame=panel.getBoundingClientRect();
+            const at=x=>document.elementFromPoint(x,frame.bottom-2);
+            return {
+                aligned:Math.abs(frame.bottom-bar.getBoundingClientRect().bottom)<2,
+                clipped:[frame.left+2,frame.right-2].every(x=>!panel.contains(at(x))),
+                inside:[frame.left+20,frame.right-20].every(x=>bar.contains(at(x)))
+            };
+        });
+        assert.deepEqual(corners,{aligned:true,clipped:true,inside:true});
+    };
     const first=async()=>{
         await btn(p,'补填结束时间').press('Enter');
         assert.equal(await p.locator('.session .inline-editor .edit-point:visible').count(),1);
+        await checkCorners(p);
         assert.equal(await field(p,'结束日期').inputValue(),'2032-03-26');
         assert(await btn(p,'确认保存').isDisabled());
         await fill(p,'结束时间','23:00:00');
@@ -284,7 +299,7 @@ async function flows(b,url,copy){
     await mark('save');await first();
     await confirm(p);await ask('v1');
     await click(p,'定位此场次');
-    await mark('lost');await click(p,'修改时间');await fill(p,'结束时间','23:30:00');
+    await mark('lost');await click(p,'修改时间');await checkCorners(p);await fill(p,'结束时间','23:30:00');
     await review(p);drop=true;
     await click(p,'确认保存');await click(p,'查询保存结果');
     await p.locator('dialog').waitFor({state:'detached'});await ask('v2');
@@ -326,7 +341,7 @@ async function flows(b,url,copy){
     }
     await mark('lock');await ask('lock');
     await q.setViewportSize({width:360,height:760});
-    await click(q,'修改时间');await fill(q,'结束时间','02:30:00');await review(q);
+    await click(q,'修改时间');await checkCorners(q);await fill(q,'结束时间','02:30:00');await review(q);
     assert(await q.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     await confirm(q,true);
     await ask('unlock');await click(q,'仅重建离线报告');
@@ -377,7 +392,36 @@ async function flows(b,url,copy){
     await visible(expired,ended);
     assert.equal(await expired.locator('form,dialog,textarea,input,button').count(),0);
     assert.doesNotMatch(await expired.locator('body').innerText(),/XXGame/);
-    await click(q,'结束本次浏览');await visible(q,'本次浏览已结束，可以关闭此页。');
+    // Once the server has closed the last grant, a concurrent visibility
+    // probe can lose its connection before the close acknowledgement arrives.
+    await mark('close-probe');
+    await q.evaluate(()=>{
+        const send=window.fetch.bind(window);
+        window.fetch=async(path,...args)=>{
+            const response=await send(path,...args);
+            if(path==='/snapshot'&&!window.dropProbe){
+                await new Promise((_,reject)=>{window.dropProbe=()=>reject(new TypeError('probe interrupted'));});
+            }else if(path==='/close'){
+                window.closeStatus=response.status;
+                await new Promise(resolve=>{window.deliverClose=resolve;});
+            }
+            return response;
+        };
+    });
+    await q.waitForFunction(()=>{
+        if(window.dropProbe)return true;
+        document.dispatchEvent(new Event('visibilitychange'));
+        return false;
+    });
+    await mark('close-sent');
+    await click(q,'结束本次浏览');
+    await q.waitForFunction(()=>!!window.deliverClose);
+    assert.equal(await q.evaluate(()=>{window.dropProbe();return window.closeStatus;}),200);
+    await q.locator('header').waitFor({state:'detached'});
+    assert.equal(await q.locator('form,dialog,textarea,input,button').count(),0);
+    assert.doesNotMatch(await q.locator('body').innerText(),/XXGame/);
+    await q.evaluate(()=>window.deliverClose());
+    await visible(q,'本次浏览已结束，可以关闭此页。');
     await ctx.close();
     if(failures.length)await mark(failures.join('-'));
     assert.equal(failures.length,0);

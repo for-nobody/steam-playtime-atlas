@@ -12,6 +12,8 @@
 
 ## 文档导航
 
+本页保留 M0 原始需求和排期。当前版本见 [v1.1.1 四语使用指南](../design/M11/QUICKSTART.md)、[界面与本机权限](../design/M11/INTERACTION.md)、[批量确认](../design/M11/BATCH_CONFIRMATION.md)和[任务与验收索引](../tasks/README.md)。项目已采用 [MIT 许可证](../../LICENSE)。
+
 | 文档 | 使用场景 |
 | --- | --- |
 | [01 · 产品需求](01_PRODUCT_REQUIREMENTS.md) | 确认本期范围、游戏归属、统计口径和推迟项 |

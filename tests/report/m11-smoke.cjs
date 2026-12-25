@@ -39,16 +39,59 @@ async function sample(browser,p,phase,pid) {
     }
 }
 
-function snapshot(file,minutes,revisions,version) {
+function payload(file,version) {
     const html = fs.readFileSync(file,'utf8');
     assert(!/X-Atlas-CSRF|Authorization|\/exchange|\/preview|127\.0\.0\.1|Bearer /.test(html));
     const data = JSON.parse(html.match(/id="snapshot"[^>]*>(.*?)<\/script>/s)[1]);
     if (version!==undefined) assert.equal(Number(data.version),version);
+    return data;
+}
+
+function snapshot(file,minutes,revisions,version) {
+    const data = payload(file,version);
     assert.equal(data.sessions.length,1);
     const [row] = data.sessions;
     assert.equal(row.counted,true);
     assert.equal(row.versions.length,revisions+1);
     assert.equal(BigInt(row.span[1])-BigInt(row.span[0]),BigInt(minutes)*60000000n);
+}
+
+// Recompute from the standalone payload, independently of the report UI.
+// The imported row retains its three revisions throughout both later launches.
+function batchSnapshot(file,step,version) {
+    const {sessions,batches} = payload(file,version);
+    const confirmed = step===1;
+    assert.equal(sessions.length,3);
+    assert.equal(new Set(sessions.map(s=>s.game)).size,3);
+    assert.deepEqual(batches.map(b=>[b.action,b.reverses,b.members.length]),
+        [[1,null,1],[1,null,2],[3,1,2]].slice(0,step+1));
+    const original = batches[0].members[0][0];
+    const ids = sessions.map((_,i)=>i).filter(i=>i!==original);
+    assert.equal(sessions[original].versions.length,4);
+    assert(sessions[original].counted);
+    for (let n=1;n<=step;n++) {
+        assert.deepEqual(batches[n].members.map(([id,r])=>[id,r]).sort(),ids.map(id=>[id,n]));
+    }
+    for (const i of ids) {
+        const s = sessions[i];
+        assert.equal(s.versions.length,step+1);
+        assert.equal(s.counted,confirmed);
+        assert.equal(s.eligibility,confirmed ? 'formal' : 'ready');
+        for (const key of ['start','end']) {
+            assert.deepEqual(s.versions.map(v=>v[key].source),[3,4,3].slice(0,step+1));
+        }
+    }
+    const ranges = sessions.map(s=>s.span.map(BigInt)).sort(([a],[b])=>a<b ? -1 : 1);
+    assert.deepEqual(ranges.map(([a,b])=>b-a),[90n,20n,30n].map(m=>m*60000000n));
+    assert.equal(ranges[1][1]-ranges[2][0],10n*60000000n);
+    let total = 0n, end = 0n;
+    for (const [a,b] of ranges.slice(0,confirmed ? 3 : 1)) {
+        if (b>end) {
+            total += b-(a>end ? a : end);
+            end = b;
+        }
+    }
+    assert.equal(total,(confirmed ? 130n : 90n)*60000000n);
 }
 
 async function records(p,end) {
@@ -62,9 +105,11 @@ async function records(p,end) {
     await p.locator('.expanded').waitFor();
 }
 
-async function readonly(browser,{copy,file,versions}) {
+async function readonly(browser,{mode,copy,file,versions}) {
+    const batch = mode==='batch-offline';
     for (const [i,path] of [copy,file].entries()) {
-        snapshot(path,i ? 90 : 120,i ? 3 : 2,versions[i]);
+        if (batch) batchSnapshot(path,i+1,versions[i]);
+        else snapshot(path,i ? 90 : 120,i ? 3 : 2,versions[i]);
         const p = await browser.newPage({...options,offline:true});
         p.setDefaultTimeout(10000);
         let other = 0;
@@ -72,14 +117,90 @@ async function readonly(browser,{copy,file,versions}) {
         p.on('request',r=>{if (!r.url().startsWith('file:') || r.resourceType()!=='document') other++;});
         await p.goto(pathToFileURL(path).href);
         await p.locator('html:not(.restoring) .offline-label').first().waitFor();
-        await records(p,i ? '15:30' : '16:00');
-        assert.equal(await p.locator('.edit-bar,.edit-time,.save-edit,.start-review').count(),0);
+        if (batch) {
+            await p.locator('nav .nav-item').nth(2).click();
+            assert.equal(await p.locator('.session-toggle').count(),3);
+            await p.locator('.session-toggle').first().click();
+            await p.locator('.expanded').waitFor();
+            await p.locator('.batch-list>summary').click();
+            assert.equal(await p.locator('.batch-list>details').count(),i+2);
+        } else await records(p,i ? '15:30' : '16:00');
+        assert.equal(await p.locator('.edit-bar,.edit-time,.save-edit,.start-review,.accept-estimate,'+
+            '.toggle-batch,.review-controls,.pick-session,.batch-undo,.save-review').count(),0);
         await p.locator('nav .nav-item').nth(3).click();
         assert.equal(await p.locator('.startup-choice').count(),0);
         await p.close();
         assert.equal(other,0);
     }
-    console.error('M11 offline copies=2 edited_min=120 restored_min=90 script_errors=0 other_requests=0');
+    console.error((batch ? 'M11J1 offline copies=2 confirmed_min=130' : 'M11 offline copies=2 edited_min=120')+
+        ' restored_min=90 script_errors=0 other_requests=0');
+}
+
+async function batchFlow(p,mode,file,origin,count) {
+    const undo = mode==='revert';
+    const entry = p.locator('.toggle-batch');
+    await p.locator('nav .nav-item').nth(2).click();
+    assert.equal(await p.locator('.session-toggle').count(),3);
+    assert.equal(await p.locator('.review-controls,.pick-session,.confirm-selected').count(),0);
+    assert.equal(await entry.count(),undo ? 0 : 1);
+    batchSnapshot(file,undo ? 1 : 0);
+    let action;
+    if (!undo) {
+        await entry.click();
+        const all = p.locator('.review-controls .select-all');
+        const picks = p.locator('.pick-session');
+        action = p.locator('.confirm-selected');
+        assert.equal(await picks.count(),2);
+        assert(await action.isDisabled());
+        await picks.first().check();
+        assert.equal(await all.evaluate(node=>node.indeterminate),true);
+        assert.equal(await p.locator('.expanded').count(),0);
+        await all.click();
+        assert(await all.isChecked());
+        assert.equal(await p.locator('.pick-session:checked').count(),2);
+    } else {
+        await p.locator('.batch-list>summary').click();
+        const group = p.locator('.batch-list>details').filter({has:p.locator('.batch-undo')});
+        assert.equal(await group.count(),1);
+        await group.locator('summary').click();
+        action = group.locator('.batch-undo');
+    }
+    assert.equal(count('/begin')+count('/review')+count('/commit'),0);
+    const response = name=>p.waitForResponse(r=>r.url()===origin+'/'+name);
+    const preview = response('review');
+    const start = Date.now();
+    await action.click();
+    const {before,after} = await (await preview).json();
+    const dialog = p.locator('dialog.review');
+    const save = dialog.locator('.save-review:enabled');
+    await save.waitFor();
+    const previewMs = Date.now()-start;
+    assert.equal(BigInt(before.global),(undo ? 130n : 90n)*60000000n);
+    assert.equal(BigInt(after.global),(undo ? 90n : 130n)*60000000n);
+    assert.equal(count('/selection'),Number(!undo));
+    assert.equal(count('/begin'),1);
+    assert.equal(count('/review'),1);
+    assert.equal(count('/commit'),0);
+    if (!undo) {
+        const card = p.locator('dialog.review.batch-confirm');
+        assert.match(await card.locator('.batch-summary').innerText(),/2.*40/);
+        assert.equal(await card.locator('.batch-crossing').count(),0);
+        await card.locator('.batch-details>summary').click();
+        assert.equal(await card.locator('.review-line:visible').count(),2);
+    }
+    const commit = response('commit');
+    const submitted = Date.now();
+    await save.click();
+    const result = await (await commit).json();
+    assert(result.status==='saved' && result.published);
+    await dialog.waitFor({state:'detached'});
+    await p.locator('.review-result').waitFor();
+    assert.equal(await p.locator('.review-controls,.pick-session,.confirm-selected').count(),0);
+    assert.equal(await p.locator('.session-toggle').count(),3);
+    assert.equal(await entry.count(),Number(undo));
+    assert.equal(count('/commit'),1);
+    batchSnapshot(file,undo ? 2 : 1);
+    console.error('M11J1 '+mode+' selected=2 commits=1 preview_ms='+previewMs+' save_ms='+(Date.now()-submitted));
 }
 
 async function live(browser,{mode,url,file,pid}) {
@@ -109,10 +230,26 @@ async function live(browser,{mode,url,file,pid}) {
     assert.equal(await p.locator('nav .nav-item').first().getAttribute('aria-current'),'page');
     assert(p.url()===origin+'/');
     assert.equal(count('/guide'),Number(first));
-    snapshot(file,first ? 90 : 120,first ? 1 : 2);
     const readyMs = Date.now()-start;
+    const timing = (mode==='batch'||mode==='revert') ? await batchFlow(p,mode,file,origin,count) :
+        await editFlow(browser,p,pid,first,file,origin,count);
+    assert(await doc.evaluate(node=>node===document.documentElement));
+    assert.equal(p.context().pages().length,1);
+    assert.equal(count('/exchange'),1);
+    assert.equal(count('/commit'),first ? 2 : 1);
+    assert.equal(errors,0);
+    const closed = Date.now();
+    await p.close();
+    process.stdout.write(String(closed)+'\n');
+    console.error('M11 foreground product mode='+mode+' same_document=1 commits='+count('/commit')+
+        ' normal_close=1 navigation_ms='+readyMs+(timing||''));
+}
+
+async function editFlow(browser,p,pid,first,file,origin,count) {
+    snapshot(file,first ? 90 : 120,first ? 1 : 2);
     if (first) await sample(browser,p,'browse',pid);
     await records(p,first ? '15:30' : '16:00');
+    assert.equal(await p.locator('.toggle-batch,.pick-session,.review-controls').count(),0);
     const opened = Date.now();
     let formMs;
     if (first) {
@@ -149,16 +286,7 @@ async function live(browser,{mode,url,file,pid}) {
             assert.equal(await p.locator('.startup input').isChecked(),false);
         }
     }
-    assert(await doc.evaluate(node=>node===document.documentElement));
-    assert.equal(p.context().pages().length,1);
-    assert.equal(count('/exchange'),1);
-    assert.equal(count('/commit'),first ? 2 : 1);
-    assert.equal(errors,0);
-    const closed = Date.now();
-    await p.close();
-    process.stdout.write(String(closed)+'\n');
-    console.error('M11 foreground product mode='+mode+' same_document=1 commits='+count('/commit')+
-        ' normal_close=1 navigation_ms='+readyMs+(first ? ' form_ms='+formMs : '')+' save_ms='+publishedMs);
+    return (first ? ' form_ms='+formMs : '')+' save_ms='+publishedMs;
 }
 
 (async()=>{
@@ -166,7 +294,7 @@ async function live(browser,{mode,url,file,pid}) {
     const b = await chromium.launch({channel:'msedge',headless:true,
         args:['--disable-background-networking','--disable-sync','--disable-component-update']});
     try {
-        if (cfg.mode==='offline') await readonly(b,cfg);
+        if (['offline','batch-offline'].includes(cfg.mode)) await readonly(b,cfg);
         else await live(b,cfg);
     } finally { await b.close(); }
 })().catch(e=>{

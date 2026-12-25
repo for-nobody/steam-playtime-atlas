@@ -7,12 +7,15 @@ const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
 const {
-    version,root,product,read,hash,sha,check,regular,outside,replace,receipt,
+    version,root,product,read,hash,sha,check,regular,outside,within,replace,receipt,head,freeze,verifySource,
     inventory,sameInputs,validateVersion,validateDocs,validateBinary,checkIdentity,packageStep
 } = require('./m11-artifacts.cjs');
 const env = process.env;
 const flags = ['--locked','--offline','--release'];
 const ignored = ['desktop::m8d_01_desktop','m9_resources::record'];
+const batchCases = ['mixed','daily','short','locales','large'];
+const batchTests = batchCases.map(name=>'m10_startup::m11_batch::m11j1_'+name);
+const concurrent = 'm10::m11j1_concurrent';
 const anchors = [
     'f01_and_g01_keep_generation_and_line_order',
     'ordinary_sqlite_reads_its_own_data_and_rejects_encrypted_schema',
@@ -44,15 +47,16 @@ const anchors = [
     'm10_startup::m11_entry::m11g_paused_tray_destinations_and_close_all',
     'm10_startup::m11_entry::m11g_standalone_process_reclaims_last_tab',
     'm11_smoke::isolated_product',
+    ...batchTests,concurrent,
     'launch_preference_preserves_legacy_front_and_background_without_migration',
     'unknown_partial_paused_and_failed_statuses_remain_distinguishable',
     'repeatedly_building_native_menus_releases_all_user_handles'
 ];
 
-function run(exe,args,label,quiet=false,includeStderr=false) {
+function run(exe,args,label,quiet=false,includeStderr=false,cwd=root) {
     const start = Date.now();
     if (!quiet) console.log('START '+label);
-    const result = spawnSync(exe,args,{cwd:root,env,encoding:'utf8',windowsHide:true,maxBuffer:64*1024*1024});
+    const result = spawnSync(exe,args,{cwd,env,encoding:'utf8',windowsHide:true,maxBuffer:64*1024*1024});
     const stdout = (result.stdout || '').replaceAll('\r','');
     const stderr = (result.stderr || '').replaceAll('\r','');
     if (!quiet) {
@@ -71,6 +75,7 @@ function frontend(inputs) {
     console.log('JS syntax files='+scripts.length);
     for (const [script,patterns] of [
         ['scripts/m11-plan.cjs',[/M11 cards=11 cases=77/]],
+        ['scripts/m11-j1.cjs',[/M11J1 (?:IN_PROGRESS|DONE) .*\(structure \+ fixture arithmetic only\)/]],
         ['scripts/m10-locales.cjs',[/catalog=\d+ locales=4 negatives=5 plural=0\/1\/2/]],
         ['tests/report/shared.cjs',[/4 locales/,/7 counts x 0\/1\/2/]],
         ['tests/report/analytics.cjs',[/V01 84 \+ empty 12, boundary groups 10, tick comparisons 800 passed/]],
@@ -127,12 +132,22 @@ function regression(output,groups,targets,required=anchors,log=console.log) {
     log('regression passed='+passed+' targets='+targets.length+' anchors='+required.length+' ignored='+ignored.length);
     return {passed,summary};
 }
+function batchSmoke(result) {
+    for (const mode of ['batch','revert']) {
+        check(result.includes('P7 mode='+mode+' closed_ms=') &&
+            result.includes('M11 product '+mode+' verify=ok rebuild_bytes=') &&
+            result.includes('M11J1 '+mode+' selected=2 commits=1 preview_ms='),
+            'missing batch product observation '+mode);
+    }
+    check(result.includes('M11J1 offline copies=2 confirmed_min=130 restored_min=90 script_errors=0 other_requests=0') &&
+        result.includes('M11J1 smoke eligible=2,0,2 members=2 undo=2 offline=2'),'incomplete batch smoke');
+}
 function focusedTests() {
     const tests = [
-        ['timing_snapshot',['m10::m10d_calendar_projections','m10::m10c_scale','m10::m10e_languages']],
+        ['timing_snapshot',['m10::m10d_calendar_projections','m10::m10c_scale','m10::m10e_languages',concurrent]],
         ['resident_product',['m10_startup::m10e_tray_paused','m10_startup::m10e_first_foreground',
             'm10_startup::m11b_welcome','m10_startup::m11_entry::m11g_standalone_process_reclaims_last_tab',
-            'm11_smoke::isolated_product']]
+            'm11_smoke::isolated_product',...batchTests]]
     ];
     for (const [target,names] of tests) {
         if (target==='resident_product') env.ATLAS_TEST_M11_SAMPLE = '1';
@@ -165,6 +180,8 @@ function focusedTests() {
             }
             check(result.includes('P7 mode=save closed_ms=') && result.includes('P7 mode=undo closed_ms=') &&
                 result.includes('form_ms=') && result.includes('save_ms='),'missing interactive timings');
+            for (const name of batchCases) check(result.includes('M11 batch '+name+' ok'),'missing batch case '+name);
+            batchSmoke(result);
         }
     }
 }
@@ -188,7 +205,7 @@ function prepare(mode) {
     check(process.platform==='win32' && process.arch==='x64','Windows x64 required');
     const target = env.CARGO_TARGET_DIR;
     check(target && path.isAbsolute(target),'set CARGO_TARGET_DIR');
-    if (mode==='build') check(!fs.existsSync(target),'refusing an existing build directory');
+    if (['build','build-j1'].includes(mode)) check(!fs.existsSync(target),'refusing an existing build directory');
     for (const key of Object.keys(env)) {
         if (/^ATLAS_/i.test(key)) check(/^ATLAS_(?:TEST_SQLITE3|TEST_BROWSER|M11_TEST_DIR|M11_RUST_SYSROOT)$/i.test(key),
             'remove stale test controls');
@@ -227,7 +244,8 @@ function identify(exe) {
 }
 function test(target,settings,inputs) {
     outside(target,!fs.existsSync(target));
-    receipt(target,'test',{complete:false});
+    const base = head(run);
+    receipt(target,'j1-test',{complete:false});
     frontend(inputs);
     run('cargo.exe',['fmt','--all','--check'],'format');
     run('cargo.exe',['clippy',...flags,'--all-targets','--','-D','warnings'],'strict Clippy');
@@ -256,27 +274,45 @@ function test(target,settings,inputs) {
     focusedTests();
     check(sha(exe)===initial,'candidate changed during test');
     sameInputs(inputs);
-    replace(path.join(target,'m11-inputs.sha256'),inputs.rows);
-    receipt(target,'test',{complete:true,id:randomUUID(),hash:initial,inputs:inputs.sum,settings,...results});
+    check(base===head(run),'source base changed during test');
+    replace(path.join(target,'m11-j1-inputs.sha256'),inputs.rows);
+    receipt(target,'j1-test',{complete:true,id:randomUUID(),base,hash:initial,inputs:inputs.sum,settings,...results});
 }
 function checkedCandidate(dir,settings,inputs) {
-    const previous = receipt(outside(dir),'test');
+    const previous = receipt(outside(dir),'j1-test');
     const file = regular(path.join(dir,'release',product));
     checkIdentity(previous,inputs,sha(file));
     check(previous.settings===settings && previous.passed>0 &&
-        read(path.join(dir,'m11-inputs.sha256')).toString()===inputs.rows,'test configuration or source list mismatch');
+        read(regular(path.join(dir,'m11-j1-inputs.sha256'))).toString()===inputs.rows,'test configuration or source list mismatch');
     return previous;
 }
 function record(target,settings,inputs) {
     const tested = checkedCandidate(target,settings,inputs);
-    receipt(target,'record',{complete:false});
+    receipt(target,'j1-record',{complete:false});
     const exe = path.join(target,'release',product);
     const output = run('cargo.exe',['test',...flags,'--test','resident_product','--','--ignored','--exact',
         'm9_resources::record','--nocapture','--test-threads=1'],'worker and product sample');
     const sample = resourceReceipt(output,fs.statSync(exe).size);
     checkIdentity(tested,inputs,sha(exe));
     sameInputs(inputs);
-    receipt(target,'record',{complete:true,test:tested.id,hash:tested.hash,inputs:inputs.sum,sample});
+    receipt(target,'j1-record',{complete:true,id:randomUUID(),test:tested.id,hash:tested.hash,inputs:inputs.sum,sample});
+}
+function evidence(dir,settings,inputs) {
+    const tested = checkedCandidate(dir,settings,inputs);
+    const recorded = receipt(dir,'j1-record');
+    checkIdentity(recorded,inputs,tested.hash);
+    check(recorded.test===tested.id && recorded.id && recorded.sample.seconds>=60,'missing matching test or sample');
+    return {test:tested.id,record:recorded.id,hash:tested.hash,base:tested.base,settings,inputs:inputs.sum};
+}
+function freezeJ1(target,settings,inputs) {
+    const prior = evidence(target,settings,inputs);
+    check(prior.base===head(run),'source base changed after test');
+    receipt(target,'j1-frozen',{complete:false});
+    const source = freeze(run,inputs,target);
+    verifySource(run,inputs,source);
+    check(JSON.stringify(evidence(target,settings,inputs))===JSON.stringify(prior),'candidate changed during freeze');
+    receipt(target,'j1-frozen',{complete:true,source,...prior});
+    console.log('M11J1 frozen test='+prior.test+' record='+prior.record+' inputs='+inputs.sum);
 }
 function nativeBuild(target) {
     const build = path.join(target,'release','build');
@@ -296,27 +332,43 @@ function nativeBuild(target) {
     }
     return libs;
 }
-function build(target,settings,inputs) {
-    const dir = env.ATLAS_M11_TEST_DIR;
-    const tested = checkedCandidate(dir,settings,inputs);
-    const recorded = receipt(dir,'record');
-    checkIdentity(recorded,inputs,tested.hash);
-    check(recorded.test===tested.id && read('docs/design/M11/CANDIDATE_INPUTS.sha256').toString()===inputs.rows,
-        'missing matching test, record or candidate inventory');
-    const commit = run('git.exe',['rev-parse','--verify','HEAD'],'source commit').trim();
-    const tracked = new Set(run('git.exe',['ls-files','-z'],'tracked inputs',true).split('\0'));
-    check(inputs.files.every(file=>tracked.has(file)),'release input is untracked');
-    run('git.exe',['diff','--quiet','HEAD','--',...inputs.files],'fixed release inputs',true);
+function remap(flags,dir) {
+    const prefix = '--remap-path-prefix='+root+'=';
+    const parts = flags.split('\x1f');
+    check(parts.filter(f=>f.startsWith(prefix)).length===1 && !dir.includes('\x1f'),'ambiguous Rust source remapping');
+    return parts.map(f=>f.startsWith(prefix) ? '--remap-path-prefix='+dir+'='+f.slice(prefix.length) : f).join('\x1f');
+}
+function build(target,settings,inputs,local=false) {
+    const dir = outside(env.ATLAS_M11_TEST_DIR);
+    check(!within(dir,target) && !within(target,dir),'separate candidate and clean targets required');
+    const prior = evidence(dir,settings,inputs);
+    let source = {kind:'committed',commit:head(run)};
+    if (local) {
+        const frozen = receipt(dir,'j1-frozen');
+        check(Object.entries(prior).every(([k,v])=>frozen[k]===v) && frozen.source?.origin?.kind==='local-j1' &&
+            frozen.source.origin.base===prior.base,'missing matching J1 freeze');
+        source = frozen.source;
+        check(source.dir===path.join(path.dirname(dir),'j1-source-'+inputs.sum.slice(0,20)) &&
+            !within(source.dir,target) && !within(target,source.dir),'unexpected or overlapping snapshot directory');
+    }
+    verifySource(run,inputs,source);
     outside(target,true);
-    run('cargo.exe',['build',...flags,'--bin','PlaytimeAtlas'],'clean build');
+    // The compiler sees the same remapping and local Cargo configuration,
+    // with the reviewed snapshot replacing only the physical workspace root.
+    const original = env.CARGO_ENCODED_RUSTFLAGS;
+    if (local) env.CARGO_ENCODED_RUSTFLAGS = remap(original,source.dir);
+    try {
+        run('cargo.exe',['build',...flags,'--bin','PlaytimeAtlas'],'clean build',false,false,source.dir || root);
+    } finally { env.CARGO_ENCODED_RUSTFLAGS = original; }
     const exe = path.join(target,'release',product);
     const digest = identify(exe);
     const imports = run('dumpbin.exe',['/dependents',exe],'runtime dependencies');
     check(!/(?:libssl|libcrypto|sqlcipher|sqlite3)[^.\r\n]*\.dll/i.test(imports),'unexpected native dependency');
     const libs = nativeBuild(target);
     sameInputs(inputs);
-    check(run('git.exe',['rev-parse','--verify','HEAD'],'source commit',true).trim()===commit,'source commit changed');
-    receipt(target,'build',{complete:true,id:randomUUID(),hash:digest,inputs:inputs.sum,settings,commit,libs});
+    verifySource(run,inputs,source);
+    check(JSON.stringify(evidence(dir,settings,inputs))===JSON.stringify(prior),'candidate changed during build');
+    receipt(target,'build',{complete:true,id:randomUUID(),hash:digest,inputs:inputs.sum,settings,source,prior,libs});
 }
 function smoke(inputs) {
     const final = outside(env.CARGO_TARGET_DIR);
@@ -333,26 +385,30 @@ function smoke(inputs) {
     env.CL = original.replace(env.CARGO_TARGET_DIR,testDir);
     env.CARGO_TARGET_DIR = testDir;
     const {settings} = prepare('record');
-    const tested = checkedCandidate(testDir,settings,inputs);
+    const prior = evidence(testDir,settings,inputs);
+    check(JSON.stringify(receipt(final,'build').prior)===JSON.stringify(prior),'candidate changed after build');
     env.ATLAS_M11_SMOKE_EXE = unpacked;
     env.ATLAS_M11_SMOKE_SHA256 = asset.hash;
     const output = run('cargo.exe',['test',...flags,'--test','resident_product','--','--exact',
-        'm11_smoke::isolated_product','--nocapture','--test-threads=1'],'unpacked product and isolated host');
+        'm11_smoke::isolated_product','--nocapture','--test-threads=1'],'unpacked product and isolated host',false,true);
     check(output.includes('M11 product unpacked=true sha256='+asset.hash) &&
         output.includes('M11 smoke EXE=version,verify,report,import,browse,save,undo,close offline=2 rejected=5') &&
         output.includes('test result: ok. 1 passed; 0 failed; 0 ignored;'),'incomplete smoke run');
-    check(checkedCandidate(testDir,settings,inputs).id===tested.id,'candidate changed during smoke run');
+    batchSmoke(output);
+    check(JSON.stringify(evidence(testDir,settings,inputs))===JSON.stringify(prior),'candidate changed during smoke run');
     delete env.ATLAS_M11_SMOKE_EXE;
     delete env.ATLAS_M11_SMOKE_SHA256;
     env.CARGO_TARGET_DIR = final;
     env.CL = original;
     packageStep('audit',[],run);
     sameInputs(inputs);
-    receipt(final,'smoke',{complete:true,inputs:inputs.sum,hash:asset.hash,zip:asset.zip});
+    receipt(final,'smoke',{complete:true,build:asset.build,inputs:inputs.sum,hash:asset.hash,zip:asset.zip,prior,
+        batch:{eligible:[2,0,2],members:2,undo:2,offline:2}});
 }
 function main([mode,...args]) {
-    const expected = {check:0,test:0,record:0,build:0,notices:1,stage:3,seal:1,audit:0,smoke:0};
-    check(args.length===expected[mode],'use check | test | record | build | notices <new file> | audit | smoke');
+    const expected = {check:0,test:0,record:0,build:0,'freeze-j1':0,'build-j1':0,notices:1,stage:3,seal:1,audit:0,smoke:0};
+    check(args.length===expected[mode],
+        'use check | test | record | freeze-j1 | build-j1 | build | notices <new file> | audit | smoke');
     validateVersion(...['Cargo.toml','Cargo.lock'].map(file=>read(file).toString().replaceAll('\r','')));
     check(read('LICENSE').toString().startsWith('MIT License'),'project license missing');
     if (mode==='notices') {
@@ -373,7 +429,8 @@ function main([mode,...args]) {
     }
     if (mode==='smoke') return smoke(inputs);
     const {target,settings} = prepare(mode);
-    ({test,record,build})[mode](target,settings,inputs);
+    if (mode==='build-j1') return build(target,settings,inputs,true);
+    ({test,record,build,'freeze-j1':freezeJ1})[mode](target,settings,inputs);
 }
 if (require.main===module) {
     try { main(process.argv.slice(2)); }
@@ -382,4 +439,4 @@ if (require.main===module) {
         process.exitCode=1;
     }
 }
-module.exports = {catalog,regression,resourceReceipt,ignored,anchors};
+module.exports = {catalog,regression,resourceReceipt,ignored,anchors,remap,batchSmoke};

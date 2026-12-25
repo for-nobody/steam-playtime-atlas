@@ -1,5 +1,7 @@
 # M7 设计依据与概念稿
 
+本目录保留 M7 历史设计与验收依据。v1.1.1 的实际布局和操作请看[逐页决议](../M11/UX.md)与[使用指南](../M11/QUICKSTART.md)。
+
 [任务入口](../../tasks/README.md) · [设计决议全文](PlaytimeAtlas-HTML-Design-Decisions.md) · [操作与验收手册](VALIDATION.md) · [M0 Dashboard 约束](../../initial_need/06_DASHBOARD_DESIGN.md)
 
 这里保存可复核的设计依据。先读 2026-12-24 的决议原文，再实际打开下列图片，对照本卡对应区域。只从报告模型获得运行数据。图片、示例标识、固定日期和统计答案仅供开发验收，不能作为产品页面、内嵌素材或运行时数据源。

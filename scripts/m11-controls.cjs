@@ -5,8 +5,36 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
-const {version,root,product,read,hash,outside,receipt,validateVersion,checkIdentity,audit} = require('./m11-artifacts.cjs');
-const {catalog,regression,resourceReceipt,ignored} = require('./m11-release.cjs');
+const {version,root,product,read,hash,outside,receipt,validateVersion,checkIdentity,audit,
+    j1Changes,verifyCopy} = require('./m11-artifacts.cjs');
+const {catalog,regression,resourceReceipt,ignored,remap,batchSmoke} = require('./m11-release.cjs');
+
+function j1Controls() {
+    const original = read('docs/design/M11/CANDIDATE_INPUTS.sha256').toString();
+    const updated = ['docs/design/M11/QUICKSTART.md','docs/design/M11/RELEASE_NOTES.md',
+        'src/messages.json','src/report/review.js','tests/report/m11-smoke.cjs','tests/support/m11_smoke.rs'];
+    const added = ['docs/design/M11/BATCH_CONFIRMATION.md','scripts/m11-j1.cjs',
+        'tests/report/m11-batch.cjs','tests/support/m11_batch.rs'];
+    const row = name=>hash(name)+'  '+name+'\n';
+    const modify = (rows,name)=>rows.replace(/[^\n]+\n/g,line=>line.endsWith('  '+name+'\n') ? row(name) : line);
+    const rows = updated.reduce(modify,original)+added.map(row).join('');
+    const changes = j1Changes({rows});
+    assert.deepEqual(changes.changed.sort(),updated.sort());
+    assert.deepEqual(changes.added,added);
+    assert.throws(()=>j1Changes({rows:original}),/unexpected J1/);
+    assert.throws(()=>j1Changes({rows:modify(rows,'Cargo.lock')}),/outside reviewed J1/);
+    assert.throws(()=>j1Changes({rows:rows+row('src/new.rs')}),/unexpected J1/);
+    assert.throws(()=>j1Changes({rows:rows.replace('  LICENSE\n','  src/new.rs\n')}),/missing original/);
+    assert.throws(()=>j1Changes({rows:rows+row('LICENSE')}),/duplicate input/);
+    assert.throws(()=>j1Changes({rows:rows+row('../input')}),/invalid or duplicate/);
+    const flag = '--remap-path-prefix='+root+'=/source';
+    const next = '--remap-path-prefix=isolated=/source';
+    assert.equal(remap('before\x1f'+flag+'\x1fafter','isolated'),'before\x1f'+next+'\x1fafter');
+    for (const input of ['wrong',flag+'\x1f'+flag]) assert.throws(()=>remap(input,'new'),/ambiguous Rust/);
+    assert.throws(()=>batchSmoke('M11 smoke EXE=version,verify,report,import,browse,save,undo,close offline=2 rejected=5'),
+        /missing batch product/);
+    console.log('M11J1 controls passed: path scope, original inventory, remapping, missing batch evidence');
+}
 
 function testControls() {
     const [toml,lock] = ['Cargo.toml','Cargo.lock'].map(file=>read(file).toString().replaceAll('\r',''));
@@ -93,6 +121,7 @@ function packageControls() {
             'Rust Standard Library Permission is hereby granted Unicode'
     };
     const expected = Object.fromEntries(Object.entries(items).map(([k,v])=>[k,hash(v)]));
+    const snapshot = {rows:Object.entries(expected).map(([k,v])=>v+'  '+k+'\n').join('')};
     const write = (name,data)=>fs.writeFileSync(path.join(stage,name),data);
     const verify = updates=>audit(stage,{...expected,...updates});
     try {
@@ -109,18 +138,22 @@ function packageControls() {
         assert.throws(()=>outside(stage,true),/existing output/);
         for (const [name,value] of Object.entries(items)) write(name,value);
         verify();
+        verifyCopy(stage,snapshot);
 
         const old = syntheticBinary('1.1.0');
         write(product,old);
+        assert.throws(()=>verifyCopy(stage,snapshot),/unexpected or modified frozen input/);
         assert.throws(()=>verify({[product]:hash(old)}),/incorrect binary version/);
         write(product,items[product]);
         assert.throws(()=>verify({[product]:hash('wrong')}),/unexpected file contents/);
         write('QUICKSTART.md','old guide 1.1.0');
         assert.throws(()=>verify(),/unexpected file contents QUICKSTART/);
         fs.unlinkSync(path.join(stage,'QUICKSTART.md'));
+        assert.throws(()=>verifyCopy(stage,snapshot),/missing frozen input/);
         assert.throws(()=>verify(),/unexpected or missing/);
         write('QUICKSTART.md',items['QUICKSTART.md']);
         write('extra.txt','unexpected');
+        assert.throws(()=>verifyCopy(stage,snapshot),/unexpected or modified frozen input/);
         assert.throws(()=>verify(),/unexpected or missing/);
         fs.unlinkSync(path.join(stage,'extra.txt'));
         const key = 'THIRD-PARTY-NOTICES.txt';
@@ -129,6 +162,8 @@ function packageControls() {
         assert.throws(()=>verify({[key]:hash(draft)}),/placeholder or private/);
         write(key,items[key]);
         verify();
+        verifyCopy(stage,snapshot);
+        console.log('M11J1 frozen copy checked, modification, removal and insertion rejected');
         console.log('M11 synthetic stage members=4 negatives=6 (old EXE, digest, old guide, removed, added, placeholder)');
         if (process.platform==='win32') zipControls(base);
         else console.log('PowerShell ZIP controls not run on this platform');
@@ -146,4 +181,5 @@ function packageControls() {
     }
 }
 testControls();
+j1Controls();
 packageControls();

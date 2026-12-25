@@ -11,6 +11,8 @@
 ### 自 v1.0.0 以来的变化
 
 - **双击即可查看和修改。** 默认双击 `PlaytimeAtlas.exe` 同步一次并打开概览。首次有可确认的历史估算时，先核对预计时长，全部或分批导入，也可稍后继续。导入后在同一标签点开场次即可修改或补填时间，自动预览后再确认保存。
+- **按筛选结果批量确认。** 「场次记录」里有可确认的估算时，点「批量确认」逐场勾选或全选。全选包含尚未加载的匹配场次，跳过隐藏的短场次。点「确认所选」即可看到去重后的净增时长，核对后点「确认计入」。超过 10,000 场时分批确认，每批可单独撤销。
+- **浏览和编辑更顺手。** 欢迎卡与左上角使用相同的三条渐变斜杠。宽屏导航固定在左侧，窄屏在顶部横排。鼠标靠近游戏列表时，列表保持原位。单场分日使用统一的编辑卡片，修改时间时底部操作栏与圆角边框贴合。
 - **从总时长查到每一场。** 概览显示扣除重叠后的时长。可以从活动图、日历或游戏排行进入对应记录，按游戏、日期或待处理状态筛选。若时长可靠但日期依据不足，可以先计入总量，之后再分配到具体日期。单场和整批修改均可核对后撤销。
 - **按自己的习惯启动。** 在「设置 → 常规 → 双击程序时」可选择直接打开应用、让 Windows 在启动时询问或在后台运行。启动选择框默认关闭，启用后可只查看已有的离线报告。登录启动单独设置。界面和使用帮助支持简体中文、繁體中文、English、日本語。
 
@@ -33,6 +35,8 @@ The first write upgrades a v1.0.0 library. Libraries using the internal candidat
 ### Changes since v1.0.0
 
 - **Open and edit in one tab.** By default, double-clicking `PlaytimeAtlas.exe` syncs once and opens Overview. If there are eligible historical estimates on first use, check the projected time and import all, choose a batch or resume later. Expand a session in the same tab to edit or fill in times. Review the automatic preview before saving.
+- **Confirm estimates in bulk.** In **Sessions**, choose **Confirm in bulk** to pick estimates individually or select every eligible match. This includes sessions that have yet to load and skips hidden short sessions. Choose **Confirm selected** to see the change in total playtime after overlaps are removed. Choose **Confirm and count** to save. For more than 10,000 sessions, confirm and undo each batch separately.
+- **Keep your place while browsing.** The welcome card now shares the three-stripe logo in the top left. Navigation stays on the left on wide screens and across the top on narrow screens. The game list stays put as you move the pointer over it. Date assignments use the same layout as other edits, and the time editor’s action bar follows the rounded corners of the form.
 - **Trace a total back to a session.** Overview counts overlapping time once. Follow an activity chart, calendar date or game ranking to the records behind it. Filter by game, date or sessions needing attention. A reliable duration with an uncertain date can count toward the total until you can assign it to days. Review and undo a single change or a whole batch.
 - **Choose how to start.** Under **Settings → General → When I double-click the app**, open the app directly, ask at startup or run in the background. The optional Windows startup dialog is off by default. Enable it to choose the last saved offline report on launch. Starting at Windows sign-in is a separate setting. The interface and help are available in Simplified Chinese, Traditional Chinese, English and Japanese.
 

@@ -76,9 +76,12 @@ assert.doesNotMatch(asset('report/style.css'),/@import|@font-face|url\(/i);
         assert.equal(await body(),freeze);
         const offsets=[];
         for(const width of [360,999,1000,1440]){
-            await size(width);offsets.push(await checkMarker());
+            await size(width);
+            assert.equal(await p.locator('.brand button,header .menu').count(),0);
+            assert.equal(await p.locator('nav .nav-item span:visible').count(),4);
+            offsets.push(await checkMarker());
         }
-        await size(1280);await nav('折叠导航');
+        await size(1280);
         for(const label of ['活动日历','场次记录','设置','概览']){
             await btn(label).first().focus();await p.keyboard.press('Enter');
             assert.equal(await p.locator('h1').innerText(),label);
@@ -403,7 +406,31 @@ assert.doesNotMatch(asset('report/style.css'),/@import|@font-face|url\(/i);
         assert.equal(await p.locator('h1').innerText(),'场次记录');await nav('后退');await nav('后退');
         await has(/29 小时/);
         console.log('calendar selections, membership, year, month, day, leap, clock, conflicts and return');
-        await size(1440,900);await open();await nav('场次记录');
+        await size(1440,600);await open();await nav('场次记录');
+        // The pointer glow must preserve both the natural and the sticky position of the game list.
+        await p.emulateMedia({reducedMotion:'no-preference'});
+        const gameList=p.locator('.archive-nav'), shifts=[];
+        const move=async(x,y)=>{
+            await p.mouse.move(x,y);
+            await p.waitForFunction(n=>document.documentElement.style.getPropertyValue('--px')===n+'px',x);
+        };
+        await move(1400,5);
+        await p.waitForFunction(()=>!document.getAnimations().some(a=>a.animationName==='appear'));
+        for(const scroll of [0,200]){
+            await p.evaluate(y=>scrollTo(0,y),scroll);
+            const start=await gameList.boundingBox();
+            if(scroll)assert(Math.abs(start.y-10)<.1,'game list should stick after scrolling');
+            for(const [x,lit] of [[start.x+start.width+50,true],[start.x+20,true],[1400,false]]){
+                await move(Math.round(x),Math.round(start.y+40));
+                assert.equal(await gameList.evaluate(e=>e.classList.contains('lit')),lit);
+                const pos=await gameList.boundingBox();
+                shifts.push(Math.max(Math.abs(pos.y-start.y),Math.abs(pos.x-start.x)));
+            }
+        }
+        assert.equal(Math.max(...shifts),0);
+        console.log('game list approach, hover, leave before and after scroll, max shift CSS px',Math.max(...shifts));
+        await p.emulateMedia({reducedMotion:'reduce'});
+        await p.evaluate(()=>scrollTo(0,0));await size(1440,900);
         const rows=p.locator('.session-toggle'), detail=p.locator('.expanded');
         const drop=(name,value)=>p.getByLabel(name,{exact:true}).selectOption(value);
         const scope=p.locator('.record-scope'), archive=p.locator('.archive-details');

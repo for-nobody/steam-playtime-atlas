@@ -1,36 +1,34 @@
 // Local edits use per-tab handles. Offline reports only need ordinal indices.
-function reviewControls({el,box,button,span,details,select,checkBox,endpointText,offsetText,
-        duration,dates,showRecords,getData,getEditor,focusBatch,openCalendar,goReview,render,languagePicker}){
-    const selected=new Set();
-    let scope='',matched=[],manual=false,includeHidden=true;
+function reviewControls({el,box,button,span,brandMark,details,select,checkBox,endpointText,offsetText,
+        duration,dates,showRecords,getData,getEditor,focusBatch,openCalendar,goReview,setBatch,languagePicker}){
+    // Handles survive snapshot reordering. A changed revision is a different choice.
+    const selected=new Map();
+    let updateSelection;
     const groupFor=(s)=>getData().batches.findLast(g=>g.members.some(([i,r])=>getData().sessions[i]===s&&r===s.versions.length-1));
     const meta=i=>getEditor()?.snapshot.sessions[i];
-    const eligible=i=>getData().sessions[i].eligibility==='ready'&&meta(i)?.allowed!==false;
+    const eligible=i=>getData().sessions[i].eligibility==='ready'&&(!getEditor()||meta(i)?.allowed===true);
     const all=()=>getData().sessions.map((_,i)=>i);
-    const checked=()=>all().filter(i=>eligible(i)&&selected.has(meta(i)?.handle));
+    const picked=i=>selected.get(meta(i).handle)===meta(i).parent;
     const primary=(key,fn,cls='')=>button(t(key),fn,'edit-strong '+cls);
-    function retain(patch){
-        if(!selected.size||!['game','page','subset','start','end','filter','source','short','onlyReady','batch'].some(k=>k in patch))return true;
+    function retain(patch,ui){
+        if(!selected.size||!['game','page','subset','start','end','filter','source','short','onlyReady','batch']
+            .some(k=>k in patch&&patch[k]!==ui[k]))return true;
         if(!window.confirm(t('edit.leave',{n:I18n.sessions(selected.size)})))return false;
-        selected.clear();scope='';matched=[];manual=false;
+        selected.clear();
         return true;
     }
-    const change=(ids,label,short=0)=>{
-        const apply=()=>{
-            const next=ids.filter(i=>includeHidden||!Stats.short(getData().sessions[i],short));
-            const keep=new Set(next.filter(eligible).map(i=>meta(i).handle));
-            const removed=checked().filter(i=>!keep.has(meta(i).handle));
-            if(removed.length&&!window.confirm(t('scope.remove')+' · '+removed.length+'\n'+removed.slice(0,12).map(describe).join('\n')))return;
-            selected.clear();keep.forEach(h=>selected.add(h));matched=next;scope=label;manual=false;
-            render();
-        };
-        if(label==='scope.all'||label==='scope.game'){
-            const hidden=ids.filter(i=>eligible(i)&&Stats.short(getData().sessions[i],short)).length;
-            if(!window.confirm(t(label)+' · '+t('scope.outside')+' · '+ids.filter(eligible).length))return;
-            includeHidden=!hidden||window.confirm(t('scope.hidden')+' · '+hidden+'?');
-        }else includeHidden=true;
-        apply();
-    };
+    function sync(ids){
+        if(!selected.size)return;
+        const valid=new Map(ids.filter(picked).map(i=>[meta(i).handle,meta(i).parent]));
+        if(valid.size===selected.size)return;
+        selected.clear();
+        valid.forEach((parent,h)=>selected.set(h,parent));
+        getEditor().announce(t('batch.refreshed'));
+    }
+    function exit(){
+        selected.clear();
+        setBatch(false);
+    }
     function describe(i){
         const data=getData(),s=data.sessions[i],v=Stats.current(s);
         return data.games[s.game].name+' · V'+(s.versions.length-1)+' · '+endpointText(v.start,true)+' – '+endpointText(v.end,true);
@@ -41,12 +39,13 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
     }
     function row(i){
         if(!getEditor()||!eligible(i))return null;
-        const h=meta(i).handle;
-        const input=checkBox(t('scope.mark')+' '+describe(i),selected.has(h),v=>{
-            if(v)selected.add(h);else selected.delete(h);
-            manual=true;scope='scope.mark';render();
+        const {handle,parent}=meta(i);
+        const input=checkBox(t('scope.mark')+' · '+describe(i),picked(i),on=>{
+            if(on)selected.set(handle,parent);else selected.delete(handle);
+            updateSelection();
         });
         input.className='pick-session';
+        input.dataset.row=i;
         return input;
     }
     function single(i){
@@ -69,24 +68,51 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
             const possible=gaps.filter(i=>meta(i)?.fixed||meta(i)?.zone);
             // Bound one preview. Successfully filled sessions leave this list.
             const batch=possible.slice(0,10000);
-            if(batch.length)panel.append(box('row wrap',primary('calendar.fill',()=>dialog(batch,'calendar','calendar.fill',false,null,batch,true),'fill-calendar'),
+            if(batch.length)panel.append(box('row wrap',primary('calendar.fill',()=>dialog(batch,'calendar','calendar.fill',false,null,true),'fill-calendar'),
                 span('sub',batch.length+' / '+gaps.length)));
             if(possible.length<gaps.length)panel.append(span('sub',t('calendar.manual')));
         }else panel.append(span('sub',t('calendar.open')));
         return panel;
     }
-    function controls(visible,page,game,short){
-        const ids=checked();
-        const review=primary('batch.preview',()=>dialog(ids,'confirm',scope,false,null,manual?ids:matched),'review-preview');
-        review.disabled=!ids.length||ids.length>10000;
-        return box('card stack review-controls',span('sub',t('scope.date')),
-            box('row wrap',button(t('scope.page'),()=>change(page,'scope.page'),'pick-page'),
-                button(t(getEditor().snapshot.restricted?'review.all':'scope.filtered'),()=>change(visible,'scope.filtered'),'pick-filter'),
-                game===null?null:button(t('scope.game'),()=>change(all().filter(i=>getData().sessions[i].game===game),'scope.game',short),'pick-game'),
-                button(t('scope.all'),()=>change(all(),'scope.all',short),'pick-all')),
-            box('row wrap',span('selection-count',t(scope||'scope.checked')+' · '+ids.length),
-                button(t('scope.none'),()=>{selected.clear();matched=[];scope='';render();},'link'),review),
-            ids.length>10000?span('warn',t('review.limit')):null);
+    function markAll(ids,on){
+        selected.clear();
+        if(on)for(const i of ids)selected.set(meta(i).handle,meta(i).parent);
+        for(const input of document.querySelectorAll('.record-list .pick-session'))input.checked=on;
+        updateSelection();
+    }
+    function controls(ids,from,to){
+        const allText=t('batch.all',{n:I18n.sessions(ids.length)});
+        const input=checkBox(allText,false,on=>markAll(ids,on));
+        input.className='select-all';
+        const count=span('selection-count'),limit=span('sub batch-limit');
+        count.setAttribute('role','status');
+        const confirm=primary('batch.next',()=>{
+            const chosen=ids.filter(picked);
+            if(!chosen.length||chosen.length!==selected.size)return;
+            const batch=chosen.slice(0,10000);
+            const crossing=batch.filter(i=>{
+                const {start,end}=Stats.current(getData().sessions[i]);
+                let last=Stats.localDay(end);
+                if(last===null||last===Stats.localDay(start))return false;
+                // The end is exclusive. An exact midnight adds no time to that day.
+                if(end.local?/^00:00:00(?:\.0+)?$/.test(end.local.slice(11)):
+                    (BigInt(end.utc)+BigInt(end.offset)*Stats.minute)%Stats.day===0n)last--;
+                return (to!==null&&last>to)||(from!==null&&last<from);
+            }).length;
+            dialog(batch,'confirm','batch.question',true,null,false,{crossing,more:chosen.length-batch.length});
+        },'confirm-selected');
+        updateSelection=()=>{
+            const n=selected.size;
+            input.checked=n===ids.length;
+            input.indeterminate=n>0&&!input.checked;
+            count.textContent=t('batch.selected',{n:I18n.sessions(n)});
+            confirm.disabled=!n;
+            limit.hidden=n<=10000;
+            limit.textContent=limit.hidden?'':t('welcome.batch',{n:I18n.sessions(10000),more:I18n.sessions(n-10000)});
+        };
+        updateSelection();
+        return box('card row wrap review-controls',el('label','row',input,allText),count,
+            button(t('ui.Cancel'),exit,'push exit-batch'),confirm,limit);
     }
     function history(title='batch.history'){
         const data=getData(),e=getEditor();
@@ -117,30 +143,40 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
         });
         return list;
     }
-    function dialog(ids,action,label,auto=false,group=null,range=ids,filling=false){
+    function dialog(ids,action,label,auto=false,group=null,filling=false,batch=null){
         const e=getEditor(),data=getData(),chosen=new Set(ids),basis=new Map(),groups=new Map();
-        const dlg=el('dialog','editor review'),form=box('stack'),out=box('stack'),error=box('edit-error');
+        const dlg=el('dialog','editor review'+(batch?' batch-confirm':'')),form=box('stack review-form'),
+            out=box('stack review-impact'),error=box('edit-error'),summary=box('batch-summary');
         const op=e.operation(dlg);
-        const heading=box('row wrap',el('h2','',t(label)),languagePicker(dlg));
+        const heading=box('row wrap review-heading'),body=box('stack review-body');
+        const extra=details('');extra.className='batch-details';
         const reason=el('textarea','');reason.maxLength=4096;
-        reason.setAttribute('aria-label',t('scope.reason'));
-        let pair=null,busy=false,checking=false,revision=0,receipt=null,receiptPreview=null,delay,expiry;
-        const cancel=button(t('review.close'),()=>dlg.close(),'review-cancel');
-        const preview=primary('batch.preview',request,'preview-review');
-        const commit=primary('review.commit',save,'save-review');
-        const actions=box('row wrap edit-actions',cancel,preview,commit);
-        const count=box('sub review-match');
-        const skipped=range.filter(i=>!eligible(i));
+        const title=el('h2','');title.id='review-title';
+        dlg.setAttribute('aria-labelledby',title.id);
+        error.setAttribute('role','status');summary.setAttribute('aria-live','polite');
+        let pair=null,busy=false,checking=false,revision=0,receipt=null,delay,expiry,stale=false;
+        const cancel=button(t('ui.Cancel'),()=>dlg.close(),'review-cancel');
+        const retry=button(t('settings.tryAgain'),async()=>{
+            if(!stale)return request();
+            waiting(true);
+            try{
+                await e.latest();
+                dlg.close();
+                e.announce(t('batch.refreshed'));
+            }catch{error.textContent=t('ui.RefreshFailedTryAgainLater');waiting(false);}
+        },'retry-review');
+        const commit=primary(batch?'batch.accept':'review.commit',save,'save-review');
+        const actions=box('row wrap edit-actions',cancel,commit);
         function reset(){
-            clearTimeout(delay);clearTimeout(expiry);preview.hidden=true;
-            revision++;pair=null;commit.hidden=true;preview.disabled=!chosen.size;
-            out.replaceChildren();error.textContent='';
-            updateCount();
+            clearTimeout(delay);clearTimeout(expiry);retry.hidden=true;
+            revision++;pair=null;stale=false;commit.disabled=true;commit.hidden=!batch;
+            out.replaceChildren();error.textContent='';summary.textContent='';
         }
-        function updateCount(){
-            count.textContent=[[t('scope.match'),range.length],[t('readyCount'),action==='confirm'?range.length-skipped.length:ids.length],
-                [t('scope.checked'),chosen.size],[t('scope.unchecked'),ids.length-chosen.size],
-                [t('scope.skip'),action==='confirm'?skipped.length:0]].map(v=>v.join(' ')).join(' · ');
+        function failed(refresh){
+            reset();stale=refresh;
+            error.textContent=t(refresh?'batch.changed':'review.failed');
+            retry.textContent=t(refresh?'ui.Reload':'settings.tryAgain');
+            retry.hidden=false;
         }
         function changed(){
             reset();
@@ -149,62 +185,89 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
         function waiting(value){
             busy=value;
             for(const node of dlg.querySelectorAll('button:not(.renew-session),textarea,select:not(.language),input'))node.disabled=value;
-            preview.disabled=value||!chosen.size;
+            commit.disabled=value||!pair;
         }
         for(const i of ids){
             const v=Stats.current(data.sessions[i]),a=v.start?.offset,b=v.end?.offset;
             const {zone,fixed}=meta(i);
-            // These are visible proposals for review, never edits. No recorded
-            // evidence or no duration means no new period can be proposed.
-            const span=data.sessions[i].span, positive=span[0]!==span[1];
+            const span=data.sessions[i].span,positive=span[0]!==span[1];
             basis.set(i,positive?(zone?2:fixed&&action==='calendar'?1:0):0);
             const key=JSON.stringify([zone,fixed,a,b,positive]);
             if(!groups.has(key))groups.set(key,[]);
             groups.get(key).push(i);
         }
         function fields(){
-            form.replaceChildren(count,span('sub',t('scope.impact')+' '+t('review.manual')));
-            if(action!=='undo')form.append(el('strong','',t('calendar.choose')),
-                span('sub',t('calendar.scope')));
+            form.replaceChildren();
+            if(action!=='undo')form.append(el('strong','',t('calendar.choose')),span('sub',t('calendar.scope')));
             for(const members of groups.values()){
-                const v=Stats.current(data.sessions[members[0]]),a=v.start?.offset,b=v.end?.offset;
+                const first=members[0],v=Stats.current(data.sessions[first]),a=v.start?.offset,b=v.end?.offset;
                 const offsets=(a==null?'?':offsetText(a))+' → '+(b==null?'?':offsetText(b));
-                const {zone,fixed}=meta(members[0]);
-                const group=details(t('review.group')+' · '+(zone||'')+' '+offsets+' · '+members.length);
-                group.open=ids.length<=6;
+                const {zone,fixed}=meta(first);
+                const group=details(t('review.group')+' · '+(zone||'')+' '+offsets+' · '+I18n.sessions(members.length));
                 const choices=[];
                 if(zone)choices.push([2,t('review.rule')+' · '+zone]);
                 if(fixed)choices.push([1,t('time.wholeOffset',{offset:offsetText(a)})]);
                 if(!filling)choices.push([0,t('time.totalOnly')]);
                 if(action!=='undo'){
-                    const s=data.sessions[members[0]];
+                    const s=data.sessions[first];
                     if(s.span[0]===s.span[1])form.append(span('sub',t('calendar.zero')));
                     else {
                         const message=span('warn');
-                        const hint=()=>{message.textContent=basis.get(members[0])===0?t('calendar.noBars'):'';};
-                        const input=select(t('review.group')+' '+offsets,choices,basis.get(members[0]),n=>{
+                        const hint=()=>{message.textContent=basis.get(first)===0?t('calendar.noBars'):'';};
+                        const input=select(t('review.group')+' '+offsets,choices,basis.get(first),n=>{
                             members.forEach(i=>basis.set(i,Number(n)));hint();changed();
                         },'review-basis');
                         hint();form.append(input,message);
                     }
                 }
-                for(const i of members){
-                    const s=data.sessions[i],v=Stats.current(s);
-                    const toggle=action==='confirm'||filling?checkBox(t('scope.mark')+' '+i,chosen.has(i),on=>{
-                        if(on)chosen.add(i);else chosen.delete(i);changed();
-                    }):null;
-                    group.append(box('stack review-line',box('row',toggle,span('',describe(i))),
-                        span('sub',duration(BigInt(s.span[1])-BigInt(s.span[0]))+' · '+e.describe(v)),
-                        meta(i).offers.length?span('warn',t('review.suggestion')):null));
+                // Keep the preview light even for a full 10,000-session batch.
+                let loaded=0;
+                function showMore(){
+                    group.querySelector('.more-members')?.remove();
+                    for(const i of members.slice(loaded,loaded+100)){
+                        const s=data.sessions[i],v=Stats.current(s);
+                        const toggle=filling?checkBox(t('scope.mark')+' · '+describe(i),chosen.has(i),on=>{
+                            if(on)chosen.add(i);else chosen.delete(i);changed();
+                        }):null;
+                        group.append(box('stack review-line',box('row',toggle,span('',describe(i))),
+                            span('sub',duration(BigInt(s.span[1])-BigInt(s.span[0]),{exact:true})+' · '+e.describe(v)),
+                            meta(i).offers.length?span('warn',t('review.suggestion')):null));
+                        loaded++;
+                    }
+                    if(loaded<members.length)group.append(button(t('records.load')+' · '+loaded+' / '+members.length,showMore,'link more-members'));
                 }
-                form.append(group);
+                if(ids.length===1&&!filling){
+                    showMore();
+                    form.prepend(group.lastChild);
+                }else{
+                    group.open=ids.length<=40;
+                    if(group.open)showMore();
+                    group.ontoggle=()=>{if(group.open&&!loaded)showMore();};
+                    form.append(group);
+                }
             }
-            if(action==='confirm'&&skipped.length)form.append(details(t('scope.skip')+' · '+skipped.length,
-                ...skipped.map(i=>box('sub',describe(i)+' · '+why(data.sessions[i])))));
             form.append(el('label','stack',t('scope.reason'),reason));
+        }
+        function layout(){
+            reason.setAttribute('aria-label',t('scope.reason'));
+            title.textContent=t(label,{n:I18n.sessions(ids.length)});
+            heading.replaceChildren(title,languagePicker(dlg));
+            cancel.textContent=t('ui.Cancel');
+            commit.textContent=t(batch?'batch.accept':'review.commit');
+            if(batch){
+                extra.firstChild.textContent=t('ui.ViewDetails');
+                extra.append(form,out);
+                body.replaceChildren(heading,summary);
+                if(batch.more)body.append(span('sub batch-limit',t('welcome.batch',{n:I18n.sessions(ids.length),more:I18n.sessions(batch.more)})));
+                if(batch.crossing)body.append(span('sub batch-crossing',t('batch.cross',{n:I18n.sessions(batch.crossing)})));
+                body.append(extra);
+            }else body.replaceChildren(heading,form,out);
+            body.append(error,retry);
+            fields();
         }
         async function request(){
             if(busy||checking||!chosen.size||!dlg.open)return;
+            if(data!==getData())return failed(true);
             reset();const n=revision;error.textContent=t('edit.working');
             try{
                 const target=group===null?{action}:{action,group};
@@ -213,14 +276,15 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
                 if(revision!==n||!dlg.open)return;
                 const p=await op.send('review',{...target,...(reason.value?{reason:reason.value}:{})});
                 if(revision!==n||!dlg.open)return;
+                if(data!==getData())return failed(true);
+                if(!p.preview||!p.request||p.before?.global==null||p.after?.global==null)throw Error('INVALID');
                 error.textContent='';pair=p;drawPreview();
                 expiry=setTimeout(()=>{
-                    if(pair===p&&!checking&&!busy){reset();preview.hidden=false;error.textContent=t('error.stale');}
+                    if(pair===p&&!checking&&!busy)failed(true);
                 },119000);
             }catch(err){
                 if(n!==revision||!dlg.open)return;
-                error.textContent=t(['REVISION_CONFLICT','PREVIEW_STALE'].includes(err.message)?'error.stale':'review.failed');
-                preview.hidden=false;
+                failed(['REVISION_CONFLICT','PREVIEW_STALE'].includes(err.message));
             }
         }
         function drawPreview(){
@@ -240,7 +304,12 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
                 metric(t('review.net'),a.global,b.global),metric(t('review.sum'),sum(a),sum(b)),games,counts,
                 metric(t('state.provisional'),a.provisional,b.provisional),metric(t('time.unallocated'),a.unknown,b.unknown),
                 metric(t('review.conflict'),a.conflict,b.conflict),daily));
-            commit.hidden=false;commit.textContent=t(action==='undo'?'batch.undo':'review.commit');
+            if(batch){
+                const net=BigInt(b.global)-BigInt(a.global);
+                const games=plural('count.games',new Set(ids.map(i=>data.sessions[i].game)).size);
+                summary.textContent=t(net?'batch.add':'batch.same',{games,time:duration(net,{exact:true})});
+            }
+            commit.disabled=false;commit.hidden=false;commit.textContent=t(action==='undo'?'batch.undo':'review.commit');
             if(action!=='undo'){
                 // Repeat the exact whole-session assumptions next to the save
                 // action even when the original choices have scrolled away.
@@ -257,12 +326,13 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
             if(action==='confirm'){
                 const modes=new Set([...chosen].filter(i=>data.sessions[i].span[0]!==data.sessions[i].span[1]).map(i=>basis.get(i)));
                 const includesDates=modes.has(1)||modes.has(2);
-                commit.textContent=plural(includesDates?'calendar.confirm':modes.has(0)?'calendar.only':'batch.confirm',chosen.size);
+                commit.textContent=batch?t('batch.accept'):plural(includesDates?'calendar.confirm':modes.has(0)?'calendar.only':'batch.confirm',chosen.size);
                 if(modes.has(0))out.append(span('warn',t('calendar.noBars')));
             }else if(filling)commit.textContent=plural('calendar.apply',chosen.size);
         }
         async function save(){
             if(busy||!pair||!dlg.open)return;
+            if(!checking&&data!==getData())return failed(true);
             waiting(true);
             try{
                 const {preview,request}=pair;
@@ -270,28 +340,34 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
                 // acknowledged, only the snapshot may need to be retried.
                 const result=receipt??await op.send(checking?'result':'commit',{preview,request});
                 if(result.status!=='saved')throw Error('unknown');
-                receipt=result;receiptPreview=pair;
-                await e.latest();selected.clear();scope='';dlg.close();
-                saved(result,receiptPreview,action,chosen.size);
+                receipt=result;
+                await e.latest();
+                dlg.close();
+                if(batch)setBatch(selected.size>0);
+                saved(result,pair,action,chosen.size,false,!!batch);
             }catch(err){
                 if(receipt){error.textContent=t('review.saved')+' · '+t('review.check');}
                 else if(['PREVIEW_STALE','REVISION_CONFLICT','NOT_SAVED','NO_CHANGE','BUSY','INVALID'].includes(err.message)){
-                    reset();preview.hidden=false;error.textContent=t('error.stale');waiting(false);return;
+                    failed(true);waiting(false);return;
                 }
+                else error.textContent=t('welcome.uncertain');
                 checking=true;commit.textContent=t('review.check');commit.disabled=false;
                 cancel.disabled=false;
             }finally{busy=false;}
         }
         reason.oninput=changed;
         dlg.oncancel=event=>{if(busy)event.preventDefault();};
-        dlg.onclose=()=>{revision++;clearTimeout(delay);clearTimeout(expiry);dlg.remove();};
-        dlg.append(heading,form,out,error,actions);
-        fields();reset();document.body.append(dlg);dlg.showModal();
+        dlg.onclose=()=>{
+            revision++;clearTimeout(delay);clearTimeout(expiry);dlg.remove();
+            if(batch&&!receipt)document.querySelector('.confirm-selected')?.focus({preventScroll:true});
+        };
+        dlg.append(body,actions);
+        layout();reset();document.body.append(dlg);dlg.showModal();
         dlg.retranslate=()=>{
-            heading.replaceChildren(el('h2','',t(label)),languagePicker(dlg));
-            reason.setAttribute('aria-label',t('scope.reason'));
-            cancel.textContent=t('review.close');preview.textContent=t('batch.preview');
-            fields();updateCount();drawPreview();if(busy)waiting(true);
+            layout();
+            if(!retry.hidden)failed(stale);
+            else if(!pair&&chosen.size)error.textContent=t('edit.working');
+            drawPreview();if(busy)waiting(true);
             if(checking){
                 if(receipt)error.textContent=t('review.saved')+' · '+t('review.check');
                 commit.textContent=t('review.check');
@@ -300,7 +376,7 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
         };
         if(auto)request();else changed();
     }
-    function saved(result,p,action,n,localizing=false){
+    function saved(result,p,action,n,localizing=false,keepPosition=false){
         const e=getEditor(),remaining=all().filter(eligible).length;
         const note=box('stack review-result',el('strong','',t('review.saved')+' · '+t(action==='confirm'?'state.counted':action==='undo'?'batch.undo':'review.calendar')+' '+n),
             span('',t('review.net')+' '+e.amount(BigInt(p.after.global)-BigInt(p.before.global),true)+' · '+
@@ -318,9 +394,9 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
         if(!result.published)note.append(span('warn',t('error.savedOfflineOld')),button(t('rebuild'),async event=>{
             if((await e.post('rebuild')).published){result.published=true;event.target.previousSibling.remove();event.target.remove();}
         }));
-        note.retranslate=()=>saved(result,p,action,n,true);
+        note.retranslate=()=>saved(result,p,action,n,true,keepPosition);
         e.announce(note);
-        if(!localizing)note.scrollIntoView({block:'center'});
+        if(!localizing&&!keepPosition)note.scrollIntoView({block:'center'});
     }
     function why(s){
         if(s.eligibility==='formal')return t('state.counted');
@@ -421,7 +497,7 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
             try{await e.latest();}catch{retry.disabled=false;feedback.textContent=t('review.failed');}
         },'field reload-guide');
         const batch=box('sub welcome-batch');
-        const pad=el('span','welcome-pad',el('i',''),el('i',''));
+        const pad=brandMark();
         const card=box('guide-card',box('welcome-band',pad,el('h1','',t('welcome.head'))),
             box('stack welcome-body',title,summary,range,warning,batch,span('sub',t('welcome.local')),games,feedback,retry),
             box('row wrap welcome-actions',action,later));
@@ -444,13 +520,23 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
                     });
                 assumption.className='welcome-offset';options.append(el('label','',assumption,assumption.getAttribute('aria-label')));
             }
-            const choose=on=>{m.chosen=new Set(on?m.ids:[]);choices();prepare(m);};
-            options.append(box('row wrap',button(t('review.all'),()=>choose(true),'link select-ready'),
-                button(t('scope.none'),()=>choose(false),'link clear-ready')));
+            const label=t('batch.all',{n:I18n.sessions(m.ids.length)});
+            const inputAll=checkBox(label,false,on=>{
+                m.chosen=new Set(on?m.ids:[]);
+                for(const input of lines.querySelectorAll('.pick-session'))input.checked=on;
+                updateAll();prepare(m);
+            });
+            inputAll.className='select-all';
+            function updateAll(){
+                inputAll.checked=m.chosen.size===m.ids.length;
+                inputAll.indeterminate=!!m.chosen.size&&!inputAll.checked;
+            }
+            updateAll();
+            options.append(el('label','',inputAll,label));
             for(const i of m.ids.slice(0,m.limit)){
                 const s=data.sessions[i],v=Stats.current(s);
                 const input=checkBox(data.games[s.game].name+' · '+endpointText(v.start,true)+' – '+endpointText(v.end,true),
-                    m.chosen.has(i),on=>{if(on)m.chosen.add(i);else m.chosen.delete(i);prepare(m);});
+                    m.chosen.has(i),on=>{if(on)m.chosen.add(i);else m.chosen.delete(i);updateAll();prepare(m);});
                 input.className='pick-session';lines.append(el('label','',input,input.getAttribute('aria-label')));
             }
             if(m.ids.length>m.limit)lines.append(button(t('welcome.choose')+' · '+m.limit+' / '+m.ids.length,()=>{
@@ -489,5 +575,5 @@ function reviewControls({el,box,button,span,details,select,checkBox,endpointText
         if(!getEditor()?.snapshot.resume)return null;
         return button(t('wizard.resume'),()=>getEditor().finish(0),'field resume-guide');
     }
-    return {row,controls,history,single,allocation,why,badge,eligible,wizard,welcome,retain,clear(){if(firstRun){clearTimeout(firstRun.timer);clearTimeout(firstRun.expiry);firstRun=null;}selected.clear();scope='';matched=[];manual=false;}};
+    return {row,controls,history,single,allocation,why,badge,eligible,wizard,welcome,retain,sync,exit,clear(){if(firstRun){clearTimeout(firstRun.timer);clearTimeout(firstRun.expiry);firstRun=null;}selected.clear();updateSelection=null;}};
 }

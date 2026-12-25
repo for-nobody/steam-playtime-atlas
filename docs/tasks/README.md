@@ -4,11 +4,20 @@
 
 ## M11 · 体验优化与 v1.1.1
 
+<!-- M11J1 begin -->
+**发布前增量**　[M11J1 · 批量确认](complete_tasks/M11J1_BATCH_CONFIRMATION.md)　·　[交互与复测](../design/M11/BATCH_CONFIRMATION.md)
+
+**M11J1 状态**　DONE　·　清单 10/10，PASS 10、FAIL 0、BLOCKED 0、NOT_RUN 0。
+
+**M11J1 已归档。** 见[增量实测](../design/M11/CANDIDATE_J1.md)和[成品审核](../design/M11/BUILD_J1.md)。增量统计与主卡分开，复查用 `node scripts/m11-j1.cjs check`。
+<!-- M11J1 end -->
+
+
 **当前版本路线**　v1.0.0 → v1.1.1。跳过 v1.1.0，保留 M10F 内部候选和 M10G 的 DEFERRED 历史。下方早期里程碑说明仅供查证。旧发版指令不作为本轮操作入口。
 
 [开工与范围](../design/M11/README.md) · [启动与操作引导](../design/M11/INTERACTION.md) · [逐页决议](../design/M11/UX.md) · [合成验收](../design/M11/VALIDATION.md) · [回归与发布](../design/M11/RELEASE.md)
 
-**当前卡**　M11K TODO。共 11 张卡，清单 72/77，验收 PASS 72、FAIL 0、BLOCKED 0、NOT_RUN 5。
+**当前卡**　M11K IN_PROGRESS。共 11 张卡，清单 73/77，验收 PASS 73、FAIL 0、BLOCKED 0、NOT_RUN 4。
 
 | 卡号 | 原卡 | 前置 | 清单 | 验收组 | 状态 |
 | --- | --- | --- | --- | --- | --- |
@@ -22,19 +31,15 @@
 | M11H | [四语交付文案与 1.1.1 构建工具](complete_tasks/M11H_RELEASE_TOOLING.md) | M11G | 5/5 | 5 | DONE |
 | M11I | [无虚拟机回归、体验验收与资源记录](complete_tasks/M11I_LOCAL_REGRESSION.md) | M11H | 9/9 | 9 | DONE |
 | M11J | [干净重编译与本地发布包](complete_tasks/M11J_CLEAN_BUILD_AND_PACKAGE.md) | M11I | 6/6 | 6 | DONE |
-| M11K | [GitHub 正式发布与回下载](M11K_GITHUB_RELEASE.md) | M11J | 0/5 | 5 | TODO |
+| M11K | [GitHub 正式发布与回下载](M11K_GITHUB_RELEASE.md) | M11J | 1/5 | 5 | IN_PROGRESS |
 
-### 给 Codex 的起始指令
+### 发布进度
 
-先读本节和页尾隐私、流转与归档规则，再读 docs/design/M11/README.md 与 INTERACTION.md。默认双击直接浏览，点击目标就地修改，独立文件保持只读。Win32 选择框仅在设置中主动开启后显示。优先恢复未完成的活动卡，否则按表领取第一张依赖满足的 TODO。按卡实施、实测、回填，移动原卡并更新索引。每卡收尾运行 node scripts/m11-plan.cjs check。
-
-**当前停在人工审核。** M11A～J 已归档，详见[本机候选](../design/M11/CANDIDATE.md)和[审核包构建记录](../design/M11/BUILD.md)。本轮仅同步已审核的源码和文档到 main。M11K 保留 TODO，等待维护者审核本地程序包并另行决定是否发布。在获得新指示前不领取 K、不创建任何标签、草稿或 Release。已完成卡的交接和复测历史见表内原卡。
-
-体验调整全部完成后执行 M11I 本机回归和资源记录，限 Windows 11 x64、合成库、无头浏览器和托盘模型，不启用 VM。M11J 只重编译并核验正式本地包。M11K 单列已授权的远端操作，发布前核实目标及权限。不得将任务卡本身当作发布授权。
+M11A～J 及 M11J1 已归档。维护者已通过本地人工审核，授权执行 M11K。以含 J1 的实际提交、[输入清单](../design/M11/CANDIDATE_INPUTS_J1.sha256)、[双语发布说明](../design/M11/RELEASE_NOTES.md)和[四语指南](../design/M11/QUICKSTART.md)为准。原[候选](../design/M11/CANDIDATE.md)和[构建](../design/M11/BUILD.md)只作历史对照。公开核验后更新首页、发布记录和 K 原卡。进度检查用 `node scripts/m11-plan.cjs check`。
 
 ## M10 · v1.1.0 历史记录确认与国际化
 
-**维护者最新指示（2026-12-25）**　M10G 暂缓执行，按专项授权归档。隐私审查通过后可将项目修改提交到 GitHub。正式重编译、打包、标签和发布均等待维护者另行决定。本条优先于下列任务包中的自动发布安排。
+**M10 历史指示（2026-12-25）**　M10G 暂缓执行，按专项授权归档。隐私审查通过后可将项目修改提交到 GitHub。正式重编译、打包、标签和发布均等待维护者另行决定。本条优先于下列任务包中的自动发布安排。
 
 **第 2 版**　首次双击 EXE 可在同一标签内直接确认。删除「外观／设置」的无关场次预览，保留概览统计。修复导航蓝条错位和背景恢复。[启动与背景专项](../design/M10/STARTUP_AND_BACKGROUND.md) 取代旧版手动换页流程。若已领取任务，保留既有实现和回填，先合并修改，再复验受影响项。
 

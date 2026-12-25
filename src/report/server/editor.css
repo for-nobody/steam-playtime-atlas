@@ -40,9 +40,6 @@ body.welcoming{padding:0}
  radial-gradient(ellipse 85% 140% at 105% 135%,#b8cfff30 58%,transparent 59%),
  linear-gradient(114deg,color-mix(in srgb,var(--accent),#153789 54%),#5950c6)}
 .welcome-band h1{font-size:20px;font-weight:600}
-.welcome-pad{position:relative;width:35px;height:22px;flex:none;border-radius:11px 11px 7px 7px;background:white}
-.welcome-pad i{position:absolute;inset:6px auto auto 5px;width:10px;height:10px;background:linear-gradient(#4057ad,#4057ad) center/100% 3px no-repeat,linear-gradient(#4057ad,#4057ad) center/3px 100% no-repeat}
-.welcome-pad i+i{inset:6px 5px auto auto;width:4px;height:4px;background:#4057ad;box-shadow:-5px 5px #4057ad;border-radius:50%}
 .welcome-body{padding:24px 28px;gap:10px}
 .welcome-body h2{font-size:19px}
 .welcome-body .sub{font-size:13px}
@@ -55,10 +52,39 @@ body.welcoming{padding:0}
 .welcome-actions .later-review{margin-right:auto}
 @media(min-width:650px){.welcome-tools{margin-top:-43px;margin-left:200px}}
 @media(max-width:520px){.welcome-body,.welcome-band,.welcome-actions{padding:18px}.welcome-actions{flex-direction:column}.welcome-actions button{width:100%}}
-@media(forced-colors:active){.guide-card,.welcome-band{border:1px solid CanvasText}.welcome-pad{display:none}}
+@media(forced-colors:active){.guide-card,.welcome-band{border:1px solid CanvasText}}
+
+.review[open]{display:flex;flex-direction:column;overflow:hidden;border-color:var(--accent)}
+.review>.review-body{min-height:0;overflow:auto;overscroll-behavior:contain}
+.review-heading{gap:8px}
+.review-heading h2{margin:0;margin-inline-end:auto}
+.review .review-form,.review .review-impact{min-width:0;gap:10px}
+.review-form .review-line{padding-top:0;padding-bottom:12px}
+.review-form textarea{min-height:64px}
+.review .review-impact:empty,.review .edit-error:empty,.review .batch-summary:empty{display:none}
+.review .edit-actions{flex:none;position:static}
+.review .retry-review{justify-self:start}
+.review .batch-summary{font-size:15px;line-height:1.6}
+.review .batch-details[open]>summary{margin-bottom:14px}
+.review .batch-details .review-impact{border-top:1px solid var(--edge);margin-top:16px;padding-top:12px}
+.review-controls{gap:10px;padding:10px 14px}
+.review-controls .batch-limit{flex-basis:100%}
+.review-controls label,.pick-session,.select-all{cursor:pointer}
+.review-controls label{min-height:36px}
+.pick-session,.select-all{accent-color:var(--accent);flex:none;width:18px;height:18px}
+.session>.pick-session{margin:0 10px}
+.selection-count{color:var(--sub);font-variant-numeric:tabular-nums}
+@media(max-width:520px){
+    .review-controls{gap:6px}
+    .review-controls .exit-batch{margin-inline-start:0}
+    .review-controls .confirm-selected{margin-inline-start:auto}
+    .review .edit-actions button,.review-controls button{max-width:100%;min-height:40px}
+    .review-heading h2{flex-basis:100%}
+}
 
 .edit-actions button[hidden],.review [hidden],.guide-card [hidden]{display:none}
-.session>.inline-editor{position:relative;inset:auto;width:100%;grid-column:1/-1;margin:8px 0;max-height:none;box-shadow:none;border-color:var(--accent)}
+.session>.inline-editor{position:relative;inset:auto;width:100%;grid-column:1/-1;margin:8px 0;max-height:none;box-shadow:none;border-color:var(--accent);overflow:clip}
+.inline-editor>.edit-actions{border-bottom-left-radius:inherit;border-bottom-right-radius:inherit}
 .inline-editor.detached{position:fixed;top:5vh;z-index:4;overflow:auto}
 .inline-editor .edit-point{grid-template-columns:repeat(2,minmax(0,1fr))}
 .edit-advanced,.edit-detail,.edit-both{padding-block:4px}
